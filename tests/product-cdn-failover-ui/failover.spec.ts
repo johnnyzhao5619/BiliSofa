@@ -12,7 +12,7 @@ async function begin(page:Page){
  const errors=await setup(page,false);
  // Registered after the shared fixtures, so these answer first.
  await page.route('**/vod/probe.js',route=>route.fulfill({contentType:'text/javascript',body:bridge}));
- await page.route('**/vod-api/probe.js',route=>route.fulfill({contentType:'text/javascript',body:api}));
+ await page.route('**/pgc-read/probe.js',route=>route.fulfill({contentType:'text/javascript',body:api}));
  await playFromShelf(page);return errors;
 }
 test('ADR-101 the bridge gets both backups, and after one move the reconnect starts on the backup without moving again',async({page})=>{

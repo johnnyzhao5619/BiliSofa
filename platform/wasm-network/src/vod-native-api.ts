@@ -6,6 +6,7 @@ import { parsePrivateAccount } from '../../../packages/contracts/src/private-acc
 import { parseVodNav } from '../../../packages/bili-client/src/vod-nav.ts';
 import { GuestVideoError } from '../../../packages/bili-client/src/guest-video.ts';
 import { parseVodDetail, parseVodPlayback, resolveVodPart, type PrivateVodCatalog, type PrivateVodDetail } from '../../../packages/bili-client/src/vod-catalog.ts';
+import { parsePgcPlaybackBody } from '../../../packages/bili-client/src/pgc-season.ts';
 import { vodCdnUrl } from '../../../packages/bili-client/src/vod-cdn.ts';
 
 export interface VodApiNative {
@@ -158,6 +159,10 @@ export class VodNativeApi {
       if (!account && !detail.guestAllowed) throw new DomainError('permission');
       const selected = resolveVodPart(detail, part);
       if (account && account.expiresAt <= Date.now()) throw new DomainError('login');
+      if (detail.episodeId) {
+        await this.request(5, `${detail.episodeId}|${selected.cid}`, signal);
+        return { detail, catalog: parsePgcPlaybackBody(this.json(), { ...selected, allowed: true }, id), keys };
+      }
       await this.request(2, `${bvid}|${selected.cid}|${keys.img}|${keys.sub}|${Math.floor(Date.now() / 1000)}`, signal);
       return { detail, catalog: parseVodPlayback(this.json(), selected, id), keys };
     });

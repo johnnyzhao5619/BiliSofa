@@ -2,6 +2,7 @@ import { parseKernelCommand, type KernelRequest } from '../../packages/contracts
 import { parseAccountKernelCommand, type AccountKernelRequest } from '../../packages/contracts/src/account-kernel.ts';
 import { publicKernel, ResidentKernel } from '../../apps/tv/src/platform/public-kernel.ts';
 import { clearPublicLists } from '../../apps/tv/src/platform/public-lanes.ts';
+import { isServiceBootstrap } from './service-fixture.ts';
 /** Answers one kernel request with a lane result shape, or `undefined` to hold it for `reply()`. */
 export type Responder = (request: KernelRequest, keys: boolean) => Record<string, unknown> | undefined;
 export type AccountResponder = (request: AccountKernelRequest) => Record<string, unknown> | undefined;
@@ -17,6 +18,7 @@ export class FakeKernelWorker {
   held: { requestId: string; request: KernelRequest } | undefined;
   constructor(readonly file: string, private readonly parse: (value: unknown) => Command = parseKernelCommand, private readonly own?: AccountResponder) { FakeKernelWorker.all.push(this); }
   postMessage(value: { type?: string }): void {
+    if (isServiceBootstrap(value)) return;
     if (value?.type === 'boot') { queueMicrotask(() => this.emit({ version: 1, type: 'ready' })); return; }
     const command = this.parse(value);
     if (command.type === 'close') { this.closes++; queueMicrotask(() => this.emit({ version: 1, type: 'closed', confirmed: true })); return; }

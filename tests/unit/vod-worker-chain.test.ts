@@ -5,6 +5,8 @@ import { runInNewContext } from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import { VodRuntime, type VodWorkerPort } from '../../apps/tv/src/platform/vod-runtime.ts';
 import type { PrivateAccount } from '../../packages/contracts/src/private-account.ts';
+import { serviceProfile } from '../../packages/contracts/src/service-configuration.ts';
+import { serviceNative } from './service-fixture.ts';
 const bvid = 'BV0000000001', caps = { video: ['avc'] as const, audio: ['aac'] as const, qualities: [16], maxWidth: 640, maxHeight: 640, maxFps: 30, rates: [1, 2] as const };
 const account: PrivateAccount = { schema: 1, id: 'bili_101', uid: '101', name: '合成身份', expiresAt: Date.now() + 3600000,
   cookieLines: '.bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\tsynthetic-session\n.bilibili.com\tTRUE\t/\tTRUE\t0\tbili_jct\tsynthetic-csrf\n' };
@@ -27,7 +29,7 @@ function fixture(options: { holdInspect?: boolean; unknownBridge?: boolean; unkn
     readonly context: { Module?: Native; onmessage?: (event: MessageEvent) => void; [key: string]: unknown };
     constructor(readonly path: string) {
       workers.push(this);
-      this.context = { URL, TextEncoder, TextDecoder, AbortController, crypto: webcrypto,
+      this.context = { __bilisofaServiceProfile: serviceProfile(), Uint8Array, URL, TextEncoder, TextDecoder, AbortController, crypto: webcrypto,
         setTimeout: (callback: () => void, ms: number) => { const timer = setTimeout(() => { this.timers.delete(timer); renewals.delete(timer); if (!this.terminated) callback(); }, ms); this.timers.add(timer); if(path==='vod-source-worker.js'&&ms>60000)renewals.set(timer,callback);return timer; },
         clearTimeout: (timer: ReturnType<typeof setTimeout>) => { this.timers.delete(timer); renewals.delete(timer); clearTimeout(timer); },
         postMessage: (value: unknown) => {
@@ -42,9 +44,9 @@ function fixture(options: { holdInspect?: boolean; unknownBridge?: boolean; unkn
         importScripts: (name: string) => {
           imports.push(name); const m = this.context.Module!;
           if (path === 'vod-source-worker.js') {
-            const heap = new Uint8Array(65536); let length = 0;
+            const heap = new Uint8Array(262144); let length = 0;
             const read = () => new TextDecoder().decode(heap.subarray(0, heap.indexOf(0)));
-            Object.assign(m, { HEAPU8: heap,
+            Object.assign(m, { HEAPU8: heap, ...serviceNative(65536),
               callMain() { assert.equal(apiRunning, false); apiRunning = true; m.print('VODAPI:ready'); },
               _vod_input_ptr: () => 0, _vod_input_capacity: () => 4096, _vod_body_ptr: () => 8192, _vod_body_length: () => length,
               _vod_http_status: () => calls.at(-1) === 3 ? 206 : 200, _vod_curl_status: () => 0,
@@ -70,7 +72,7 @@ function fixture(options: { holdInspect?: boolean; unknownBridge?: boolean; unkn
               _vod_stop() { apiRunning = false; sessionCookie = false; heap.fill(0); apiCloses++; m.print(options.unknownApi ? 'VODAPI:unclosed' : 'VODAPI:closed'); },
             });
           } else {
-            Object.assign(m, {
+            Object.assign(m, { HEAPU8: new Uint8Array(131072), ...serviceNative(0),
               callMain(args: string[]) {
                 bridgeInputs.push([...args]); assert.equal(apiRunning, false);
                 if(args[0]==='renew'){assert.equal(bridgeRunning,true);m.print('VOD:renewed');return;}
@@ -115,7 +117,7 @@ test('W04 production Worker chain transfers private sources directly, closes bot
     await transport.close(); await run; assert.equal(f.running(), false);
   }
   assert.equal(f.apiCloses(), 3); assert.equal(f.bridgeCloses(), 2); assert.equal(f.portTransfers(), 4);
-  assert.deepEqual(f.imports, ['vod-api/probe.js', 'vod/probe.js', 'vod/probe.js']);
+  assert.deepEqual(f.imports, ['pgc-read/probe.js', 'vod/probe.js', 'vod/probe.js']);
   assert.ok(f.bridgeInputs.every(args => args[3]!.startsWith('https://synthetic.bilivideo.com/')));
   const publicText = JSON.stringify(f.publicFrames);
   for (const privateText of ['https://synthetic.', 'deadline=', 'synthetic-session', 'cookieLines', '"cid"']) assert.ok(!publicText.includes(privateText));

@@ -5,12 +5,14 @@ import {LocalInteractionJournal} from '../../apps/tv/src/platform/interaction-jo
 import {LocalWriteJournal} from '../../apps/tv/src/platform/write-journal.ts';
 import type {InteractionRequest,InteractionState,InteractionValue} from '../../packages/contracts/src/video-interactions.ts';
 import type {PrivateAccount} from '../../packages/contracts/src/private-account.ts';
+import { isServiceBootstrap } from './service-fixture.ts';
 const initial={bvid:'BV0000000001',aid:'123',ownerId:'202',title:'合成视频',owner:'合成UP',liked:false,followed:false,followMode:0,watchLater:false,coins:0,coinLimit:2,balance:10,folders:[{id:'456',title:'合成夹',selected:false}]} satisfies InteractionState;
 const account:PrivateAccount={schema:1,id:'bili_101',uid:'101',name:'合成',expiresAt:Date.now()+3600000,cookieLines:'.bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\tsynthetic\n.bilibili.com\tTRUE\t/\tTRUE\t0\tbili_jct\t'+'a'.repeat(32)+'\n'};
 function fixture(){
  const original=globalThis.Worker,requests:InteractionRequest[]=[],workers:Fake[]=[];let state:InteractionState=structuredClone(initial),mode='normal';
  const values=new Map<string,string>(),storage={getItem:(k:string)=>values.get(k)??null,setItem:(k:string,v:string)=>{values.set(k,v);}},store=new LocalInteractionJournal(storage),writes=new InteractionWrites(store,new LocalWriteJournal(storage));
  class Fake{onmessage:((event:{data:unknown})=>void)|null=null;onerror:(()=>void)|null=null;request!:InteractionRequest;stops=0;dead=false;constructor(){workers.push(this);}postMessage(raw:InteractionRequest|{control:string}){
+  if(isServiceBootstrap(raw))return;
   if('control'in raw){this.stops++;queueMicrotask(()=>this.reply(undefined));return;}this.request=raw;requests.push(raw);
   if(mode==='login'){queueMicrotask(()=>this.onmessage?.({data:{version:1,operation:'video-interactions',scope:this.request.scope,closed:true,kind:'error',code:'login'}}));return;}if(mode==='error'){queueMicrotask(()=>this.onerror?.());return;}if(mode==='hold')return;
   const q=raw.command;if(mode==='api-rejected'&&q.kind==='write'){queueMicrotask(()=>this.reply({kind:'write',ack:'unknown',apiCode:-352}));return;}let value:InteractionValue;if(q.kind==='state')value={kind:'state',state:{...structuredClone(state),bvid:q.bvid}};else{const i=q.intent;if(i.kind==='like')state.liked=i.on;if(i.kind==='follow'){state.followed=i.on;state.followMode=i.on?2:0;}if(i.kind==='watch-later')state.watchLater=i.on;if(i.kind==='favorite')state.folders![0]!.selected=i.on;if(i.kind==='coin')state.coins!+=i.quantity;value={kind:'write',ack:mode==='unknown'&&i.kind==='coin'?'unknown':'accepted'};}queueMicrotask(()=>this.reply(value));

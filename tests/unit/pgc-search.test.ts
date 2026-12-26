@@ -4,6 +4,7 @@ import {parsePgcSearchCard,parsePgcSearchRequest,parsePgcSearchResult,type PgcSe
 import {parsePgcSearchBody} from '../../packages/bili-client/src/pgc-search.ts';
 import {SearchBodyError} from '../../packages/bili-client/src/search.ts';
 import {PgcSearchWorker} from '../../apps/tv/src/platform/pgc-search-worker.ts';
+import { isServiceBootstrap } from './service-fixture.ts';
 const scope={accountId:'guest',generation:1,mediaSessionId:'pgc-search',requestId:'r1'};
 const row=(i=0)=>({type:'media_bangumi',season_id:28747+i,title:'<em class="keyword">凡人</em>修仙传',season_type_name:'国创',areas:'中国大陆',styles:'小说改/玄幻/热血/励志',index_show:'更新至第196话',ep_size:197,media_score:{score:9.7,user_count:492292},eps:[{id:1,url:'https://outside.invalid/'}],cover:'https://outside.invalid/',is_follow:1});
 const body=(rows:unknown[]=Array.from({length:4},(_,i)=>row(i)),patch={})=>JSON.stringify({code:0,data:{page:1,pagesize:4,numPages:2,numResults:8,result:rows,...patch}});
@@ -36,6 +37,6 @@ test('PGC normalized messages reject extra payloads, duplicates, cross-operation
 });
 test('PGC real parent adapter dispatches only its scoped fixed operation and waits for confirmed closure',async()=>{
  const original=globalThis.Worker;const requests:PgcSearchRequest[]=[];
- class Fake{onmessage:((e:{data:unknown})=>void)|undefined;onerror:(()=>void)|undefined;constructor(file:string){assert.equal(file,'search-worker.js');}postMessage(q:PgcSearchRequest){requests.push(q);queueMicrotask(()=>this.onmessage?.({data:{...result(),scope:q.scope}}));}terminate(){}}
+ class Fake{onmessage:((e:{data:unknown})=>void)|undefined;onerror:(()=>void)|undefined;constructor(file:string){assert.equal(file,'search-worker.js');}postMessage(q:PgcSearchRequest){if(isServiceBootstrap(q))return;requests.push(q);queueMicrotask(()=>this.onmessage?.({data:{...result(),scope:q.scope}}));}terminate(){}}
  globalThis.Worker=Fake as unknown as typeof Worker;try{const worker=new PgcSearchWorker();assert.equal((await worker.run({version:1,scope,operation:'public-pgc-search',keyword:'凡人',page:1},new AbortController().signal)).items.length,4);assert.equal(requests[0]!.operation,'public-pgc-search');await worker.dispose();}finally{globalThis.Worker=original;}
 });

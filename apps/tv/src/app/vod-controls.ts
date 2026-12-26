@@ -31,7 +31,7 @@ export class VodControls {
     if (!this.hidden) { wanted()?.focus(); return; }
     this.hidden = false; this.content.hidden = false; this.wake.hidden = true; this.panel.classList.remove('vod-controls-hidden');
     const candidates = [...this.content.querySelectorAll<HTMLButtonElement>('button[data-focus-id]:not(:disabled)')].filter(n => !n.closest('[hidden]'));
-    (wanted() ?? candidates.find(n => n.dataset.focusId === this.focusId) ?? candidates[0])?.focus();
+    (wanted() ?? candidates.find(n => n.dataset.focusId === this.focusId) ?? candidates.find(n => n.dataset.focusId === 'vod-toggle') ?? candidates[0])?.focus();
   }
   back(): boolean { return this.hide(); }
   key(event: KeyboardEvent): boolean {

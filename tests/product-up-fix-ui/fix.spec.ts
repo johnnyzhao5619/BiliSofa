@@ -17,7 +17,7 @@ function catalog(mode:'agent-required'|'api'){
 const api=readFileSync('tests/w04-media-ui/vod-api-fixture.js','utf8').replace('__PGC__','0').replace('__FALLBACK__','off').replace("owner:{name:'合成UP'}","owner:{name:'合成UP',mid:777}");
 async function routes(page:Page,mode:'agent-required'|'api'){
  await page.route('**/catalog/manifest.json',r=>r.fulfill({body:'{}'}));await page.route('**/catalog/probe.js',r=>r.fulfill({contentType:'text/javascript',body:catalog(mode)}));
- await page.route('**/vod-api/probe.js',r=>r.fulfill({contentType:'text/javascript',body:api}));
+ await page.route('**/pgc-read/probe.js',r=>r.fulfill({contentType:'text/javascript',body:api}));
 }
 async function category(page:Page){
  await page.locator('[data-focus-id=shelf-category-1005]').click();
@@ -42,7 +42,7 @@ test('ADR-104 after a failed category read, 重试 keeps the remote on a control
  await page.locator('[data-focus-id=home-refresh]').focus();await page.keyboard.press('ArrowUp');await expect.poll(()=>focused(page)).toMatch(/^source-/);expect(errors).toEqual([]);
 });
 test('ADR-104 继续观看 opens the shared detail page on its own part, and the read names the UP',async({page})=>{
- const f=await librarySetup(page);await page.route('**/vod-api/probe.js',r=>r.fulfill({contentType:'text/javascript',body:api}));await page.reload();
+ const f=await librarySetup(page);await page.route('**/pgc-read/probe.js',r=>r.fulfill({contentType:'text/javascript',body:api}));await page.reload();
  await expect(chooser(page)).toBeVisible();await page.keyboard.press('Escape');await expect(chooser(page)).toHaveCount(0);
  const card=page.locator('.tv-continuing-grid button').first();await expect(card).toContainText('P2');await openDetail(page,card);
  const top=page.locator('#overlays>section').last();await expect(top.locator('h2')).toHaveText('合成完整视频');
@@ -51,7 +51,7 @@ test('ADR-104 继续观看 opens the shared detail page on its own part, and the
  await expect(page.locator('[data-focus-id=continue-play]')).toHaveCount(0);expect(f.errors).toEqual([]);
 });
 test('ADR-104 我的 → 云端历史 opens the shared detail page on that entry’s part',async({page})=>{
- const f=await librarySetup(page);await page.route('**/vod-api/probe.js',r=>r.fulfill({contentType:'text/javascript',body:api}));
+ const f=await librarySetup(page);await page.route('**/pgc-read/probe.js',r=>r.fulfill({contentType:'text/javascript',body:api}));
  await expect(chooser(page)).toBeVisible();await page.locator('[data-focus-id=launch-account-bili_101]').click();await expect(chooser(page)).toHaveCount(0);await library(page);
  f.mode('history');await page.getByRole('button',{name:'云端历史',exact:true}).click();
  await expect(cards(page).first()).toContainText('P2');await openDetail(page,cards(page).first());

@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {setup} from '../w04-media-ui/fixture.ts';
 import {openDetail} from './polish-helpers.ts';
-// ADR-114: skeleton rows, one-line failed rows, the card-only "小电视" focus; the backdrop stays off after the device check.
+// ADR-114: skeleton rows, full-height failed rows (R16), the card-only "小电视" focus; the backdrop stays off after the device check.
 test('ADR-114 a loading row holds card-sized skeletons that its cards replace in place',async({page})=>{
  // Hold the public kernel's messages so the first row stays loading until the test lets it go.
  await page.addInitScript(()=>{const Native=window.Worker,post=Native.prototype.postMessage,held:[Worker,unknown[]][]=[],lanes=new WeakSet<Worker>();let open=false;
@@ -17,13 +17,13 @@ test('ADR-114 a loading row holds card-sized skeletons that its cards replace in
  await expect(shelf.locator('.tv-card-skeleton')).toHaveCount(0);await expect(shelf).not.toHaveClass(/tv-shelf-loading/);
  expect(await card.evaluate(n=>(n as HTMLElement).offsetWidth)).toBe(width);expect(errors).toEqual([]);
 });
-test('ADR-114 a failed row is one line: the reason, then 重试 and 查看更多 as ordinary buttons',async({page})=>{
+test('R16 a failed row keeps the height of a row with cards: the reason beside the heading, 重试 and 查看更多 below',async({page})=>{
  const errors=await setup(page,false);await expect(page.locator('[data-focus-id^=shelf-popular-]').first()).toBeFocused();
  const shelf=page.locator('.tv-shelf').filter({has:page.locator('[data-focus-id=shelf-retry-ranking]')});await expect(shelf).toHaveClass(/tv-shelf-failed/);
  const box=async(selector:string)=>(await shelf.locator(selector).boundingBox())!;
- const status=await box('.tv-shelf-status'),retry=await box('[data-focus-id=shelf-retry-ranking]'),more=await box('[data-focus-id=shelf-more-ranking]');
- for(const b of [retry,more])expect(Math.abs((b.y+b.height/2)-(status.y+status.height/2))).toBeLessThan(12);
- expect(retry.x).toBeGreaterThan(status.x+status.width);expect(more.x).toBeGreaterThan(retry.x);expect(retry.height).toBeLessThan(100);expect(errors).toEqual([]);
+ const heading=await box('h2'),status=await box('.tv-shelf-status'),retry=await box('[data-focus-id=shelf-retry-ranking]'),more=await box('[data-focus-id=shelf-more-ranking]');
+ expect(status.x).toBeGreaterThan(heading.x+heading.width);expect(status.y).toBeLessThan(heading.y+heading.height);expect(retry.y).toBeGreaterThan(heading.y+heading.height);expect(more.x).toBeGreaterThan(retry.x);
+ expect(await shelf.evaluate(n=>(n as HTMLElement).offsetHeight)).toBe(await page.locator('.tv-shelf').first().evaluate(n=>(n as HTMLElement).offsetHeight));expect(errors).toEqual([]);
 });
 test('ADR-114 only a focused content card grows antennas, and they stay when reduced motion drops the lift',async({page})=>{
  const errors=await setup(page,false);const card=page.locator('[data-focus-id^=shelf-popular-]').first();await expect(card).toBeFocused();

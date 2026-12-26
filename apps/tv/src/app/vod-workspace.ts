@@ -45,7 +45,7 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
   timeline.setAttribute('role', 'timer'); status.setAttribute('role', 'status'); status.textContent = '正在读取视频详情和可用轨道'; title.textContent = '视频播放';
   let access: VodAccess | undefined, catalog: VodReadResult | undefined, choice: VodChoice | undefined, player: VodPlayback | undefined;
   let defaultFocusPending=true;
-  let playlist: VodItem[] = [], sequence = 'parts', busy = true, started = false, epoch = 0, continuous = queueNavigation?.continuous??(profile.readContinuous?.() ?? true), repeat: RepeatMode = 'off', terminal = '', advice = '', note = '', reconnects = 0, reconnectAt = -Infinity, observedMs = 0;
+  let playlist: VodItem[] = [], sequence = 'parts', busy = true, started = false, epoch = 0, continuous = queueNavigation?.continuous??(profile.readContinuous?.() ?? true), repeat: RepeatMode = 'off', terminal = '', advice = '', note = '', reconnects = 0, reconnectAt = -Infinity;
   const settings = profile.read(), jump = settings.kind === 'ok' ? settings.value.preferences.jumpSeconds : 10;
   const preview = new SeekPreview(() => player?.snapshot().media?.durationMs ?? 0, () => player?.snapshot().media?.timeMs ?? 0);
   const opening = Promise.resolve().then(open).then(value => { access = value; return value; }); void opening.catch(() => {});
@@ -191,7 +191,8 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
       setLabel(danmaku, on ? '弹幕 开' : '弹幕 关'); setAttr(danmaku, 'aria-pressed', String(on));
       setDisabled(previous, !available || !s || s.index === 0);
     }
-    controlLayer?.update(media?.state === 'playing', !started || busy || !!instant?.busy || !!terminal || !!s?.moving || !!media?.seeking || !!media?.buffering || media?.state === 'loading' || media?.state === 'error' || media?.state === 'closed' || !!presentation?.moreOpen || preview.targetMs!==undefined || !!startOver);
+    // R24: a pending account read or the 从头播放 offer only holds off the idle timer; forcing the row back would swallow Back.
+    controlLayer?.update(media?.state === 'playing' && !instant?.busy && !startOver, !started || busy || !!terminal || !!s?.moving || !!media?.seeking || !!media?.buffering || media?.state === 'loading' || media?.state === 'error' || media?.state === 'closed' || !!presentation?.moreOpen || preview.targetMs!==undefined);
     // The start-over offer appears with the first frame, not with the start command.
     if (pendingStartOver && !startOver && media?.state === 'playing' && !s?.moving) showStartOver();
   }
@@ -218,23 +219,25 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
   }
   async function select(index: number, position = 0): Promise<void> {
     if (!player || busy || owner.signal.aborted) return;
-    busy = true; terminal = advice = note = ''; preview.cancel(); update();
+    clearNextUp(); busy = true; terminal = advice = note = ''; preview.cancel(); update();
     try { await player.select(index, position); } catch (error) { if (!owner.signal.aborted) terminal = failure(error); }
     finally { busy = false; update(); }
   }
   async function restart(items: VodItem[], index: number, kind: string, position = 0): Promise<void> {
     if (owner.signal.aborted) return;
-    busy = true; preview.cancel(); const ticket = ++epoch;
+    clearNextUp(); busy = true; preview.cancel(); const ticket = ++epoch;
     if (player && !(await player.close()).closed) { terminal = failure(new DomainError('unknown')); busy = false; update(); return; }
     if (owner.signal.aborted || ticket !== epoch) return;
-    playlist = items; sequence = kind; terminal = advice = note = ''; started = true; clearStartOver(); resume.replaceChildren(); observedMs = position;
+    playlist = items; sequence = kind; terminal = advice = note = ''; started = true; clearStartOver(); resume.replaceChildren();
     player = new VodPlayback(playlist, index, (item, selected, finished) => {
-      const recorder = new LocalPlayback(profile, item.bvid, diagnostics, () => { feedback.textContent = '本地续播保存未确认，可在设置中核查'; }, undefined, item.part);
+      let recorder: LocalPlayback | undefined;
       return new VodCatalogMedia(access!, item, selected, caps, () => catalog, (result, value, fallback) => {
         if (owner.signal.aborted || ticket !== epoch) throw new DomainError('cancelled');
+        // One recorder per try: a recorder ends with its media session, and an automatic retry opens a new one.
+        recorder = new LocalPlayback(profile, item.bvid, diagnostics, () => { feedback.textContent = '本地续播保存未确认，可在设置中核查'; }, undefined, item.part);
         recorder.label({title:result.detail.title,partTitle:result.catalog.item.title});
         catalog = result; choice = value;if(!fallback&&(selected||!profile.readTracks?.()))profile.rememberTracks?.(vodPreference(result.catalog,value));note=fallback?'已自动选择相近的可用画质 / 音轨':'';advice=''; update();
-      }, backend, finished, value => { if (value.timeMs > 0) observedMs = value.timeMs; recorder.observe(value); },()=>profile.readTracks?.(),
+      }, backend, finished, value => recorder?.observe(value),()=>profile.readTracks?.(),
       kind => { if (owner.signal.aborted || ticket !== epoch) return; advice = kind === 'line' ? '已切换备用线路，正在重试' : '已降低画质，正在重试'; update(); });
     }, (outcome, closure, fault) => {
       diagnostics.add('media', closure.closed ? outcome === 'ended' ? 'ended' : 'failed' : 'close_unknown'); if (fault) diagnostics.mediaFailure(fault);
@@ -247,8 +250,8 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
    * hand out another node) a little before the last position, at most twice in two minutes. */
   function reconnect(closed: boolean, reason: string | undefined): boolean {
     const s = player?.snapshot(); if (!s || owner.signal.aborted) return false;
-    // The failed media may already have reset its clock; the last observed position is where the viewer was.
-    const now = performance.now(), plan = reconnectPlan(reason, closed, reconnects, reconnectAt, now, Math.max(observedMs, s.media?.timeMs ?? 0)); if (!plan) return false;
+    // The failed media may already have reset its clock; resumeMs is this item's last observed (or requested) position.
+    const now = performance.now(), plan = reconnectPlan(reason, closed, reconnects, reconnectAt, now, s.media?.resumeMs ?? 0); if (!plan) return false;
     reconnects = plan.attempt; reconnectAt = now; catalog = undefined;
     const items = playlist, index = s.index, kind = sequence, ticket = epoch;
     terminal = ''; advice = `网络波动，正在重新连接…（${plan.attempt}/${RECONNECT_LIMIT}）`; update(); diagnostics.add('media', 'reconnect_scheduled');
@@ -256,7 +259,7 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
       // ADR-110: a timed-out or poisoned access is closed and replaced; a live one is reused for the fresh read.
       if (access?.usable?.() === false) { const stale = access; access = undefined; await stale.close().catch(() => {}); try { access = await open(); } catch (error) { if (!owner.signal.aborted && ticket === epoch) { terminal = failure(error); update(); } return; } }
       if (!owner.signal.aborted && ticket === epoch) await restart(items, index, kind, plan.resumeMs);
-    })(); }, plan.delayMs);
+    })().catch(error => { if (!owner.signal.aborted) { busy = false; terminal = failure(error); update(); } }); }, plan.delayMs);
     return true;
   }
   function itemPicker(label: string, entries: VodCollectionEntry[], picked: (index: number, item: VodItem) => Promise<void>, current = -1): void {

@@ -6,7 +6,7 @@ import type { PrivateAccount } from '../../packages/contracts/src/private-accoun
 const bvid = 'BV0000000001', id = 'a'.repeat(32);
 const account: PrivateAccount = { schema: 1, id: 'bili_101', uid: '101', name: '合成身份', expiresAt: Date.now() + 3600000,
   cookieLines: '.bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\tsynthetic-session\n.bilibili.com\tTRUE\t/\tTRUE\t0\tbili_jct\tsynthetic-csrf\n' };
-function fixture(options: { mismatch?: boolean; hold?: boolean; unknownClose?: boolean; noClose?: boolean; deadline?: boolean } = {}) {
+function fixture(options: { mismatch?: boolean; hold?: boolean; unknownClose?: boolean; noClose?: boolean; deadline?: boolean; episode?: 'free' | 'denied' } = {}) {
   const calls: number[] = [], inputs: string[] = [];
   let client!: VodNativeApi, bodyLength = 0, privateCookie = '', inNative = false;
   const heap = new Uint8Array(65536);
@@ -25,7 +25,8 @@ function fixture(options: { mismatch?: boolean; hold?: boolean; unknownClose?: b
       if (options.deadline) { inNative = true; client.receive('VODAPI:deadline'); client.receive('VODAPI:closed'); inNative = false; return 1; }
       const value = operation === 0 ? { code: privateCookie ? 0 : -101, data: { isLogin: !!privateCookie, ...(privateCookie ? { mid: options.mismatch ? 202 : 101 } : {}),
         wbi_img: { img_url: 'https://i0.hdslb.com/bfs/wbi/' + 'a'.repeat(32) + '.png', sub_url: 'https://i0.hdslb.com/bfs/wbi/' + 'b'.repeat(32) + '.png' } } } :
-        operation === 1 ? { code: 0, data: { bvid, cid: 111, state: 0, title: '合成视频', owner: { name: '合成UP' }, rights: { pay: 0, ugc_pay: 0, is_stein_gate: 0 }, pages: [
+        operation === 5 ? { code: 0, result: { ...(options.episode === 'denied' ? { type: 'MP4', is_preview: 1, error_code: -10403 } : { type: 'DASH', is_preview: 0, error_code: 0 }), code: 0, is_drm: false, timelength: 80000, dash: { duration: 80, video: [video], audio: [{ ...video, id: 30216, codecs: 'mp4a.40.2', mimeType: 'audio/mp4', bandwidth: 64000 }] } } } :
+        operation === 1 ? { code: 0, data: { bvid, cid: 111, ...(options.episode ? { redirect_url: 'https://www.example.test/bangumi/play/ep555' } : {}), state: 0, title: '合成视频', owner: { name: '合成UP' }, rights: { pay: 0, ugc_pay: 0, is_stein_gate: 0 }, pages: [
           { cid: 111, page: 1, from: 'vupload', part: '合成P1', duration: 80 }, { cid: 222, page: 2, from: 'vupload', part: '合成P2', duration: 95 }] } } :
         { code: 0, data: { timelength: 95000, dash: { duration: 95, video: [video], audio: [{ ...video, id: 30216, codecs: 'mp4a.40.2', mimeType: 'audio/mp4', bandwidth: 64000 }] } } };
       const bytes = new TextEncoder().encode(JSON.stringify(value)); heap.set(bytes, 8192); bodyLength = bytes.length;
@@ -71,4 +72,10 @@ test('W04 missing native response is bounded and only a real close acknowledgeme
   // This is an explicit next read, with a newly opened native batch, never an automatic retry.
   await assert.rejects(f.client.catalog(bvid, 1, id, new AbortController().signal), { code: 'timeout' });
   assert.deepEqual(f.calls, [0, 0]);
+});
+test('R25 a redirected bangumi episode is read by its own EP/CID, and a member-only answer is a permission problem', async () => {
+  const f = fixture({ episode: 'free' }), result = await f.client.catalog(bvid, 1, id, new AbortController().signal, account);
+  assert.deepEqual(f.calls, [0, 1, 5]); assert.equal(f.inputs[2], '555|111'); assert.equal(result.catalog.summary.item.bvid, bvid); assert.equal(result.catalog.cid, '111');
+  const denied = fixture({ episode: 'denied' });
+  await assert.rejects(denied.client.catalog(bvid, 1, id, new AbortController().signal, account), { code: 'permission' }); assert.ok(denied.heap.every(v => v === 0));
 });

@@ -17,7 +17,9 @@ export interface PrivateVodPart { item: VodItem; cid: string; }
 /** These objects belong to the media Worker, never to a page or ordinary store. */
 export interface PrivateVodDetail { summary: VodDetail; parts: PrivateVodPart[]; guestAllowed: boolean;
   /** ADR-112: the video's AID, kept privately so overlays and comments need not read view again. */
-  aid?: string; }
+  aid?: string;
+  /** R25: set when the video is a bangumi episode; it is played from the episode source, whose server decides access. */
+  episodeId?: string; }
 export interface PrivateVodCatalog {
   summary: VodCatalog;
   cid: string;
@@ -50,7 +52,9 @@ export function parseVodDetail(raw: string, bvid: string): PrivateVodDetail {
   vodBvid(bvid);
   const d = data(raw), rights = record(d.rights);
   if (d.bvid !== bvid) throw new DomainError('invalid');
-  if (d.state !== 0 || d.redirect_url || rights.is_stein_gate !== 0 || optionalFlag(rights.is_360)) throw new GuestVideoError('unsupported');
+  // R25: only the episode number is taken from the redirect; the address itself is never opened.
+  const episodeId = typeof d.redirect_url === 'string' ? /^https:\/\/[^/?#]+\/bangumi\/play\/ep([1-9][0-9]{0,14})(?:[/?#]|$)/.exec(d.redirect_url)?.[1] : undefined;
+  if (d.state !== 0 || d.redirect_url && !episodeId || rights.is_stein_gate !== 0 || optionalFlag(rights.is_360)) throw new GuestVideoError('unsupported');
   if (!Array.isArray(d.pages) || !d.pages.length || d.pages.length > 10000) throw new DomainError('invalid');
   const title = caption(d.title, 120), owner = caption(record(d.owner).name, 48);
   const parts = d.pages.map((rawPart, index): PrivateVodPart => {
@@ -60,7 +64,7 @@ export function parseVodDetail(raw: string, bvid: string): PrivateVodDetail {
     return { cid, item: { bvid, part, title: caption(p.part, 120), durationMs: mediaLength(p.duration, MAX_MEDIA_SECONDS) * 1000 } };
   });
   if (new Set(parts.map(p => p.cid)).size !== parts.length || String(d.cid) !== parts[0]!.cid) throw new DomainError('invalid');
-  const guestAllowed = rights.pay === 0 && rights.ugc_pay === 0 && !['arc_pay', 'ugc_pay_preview', 'movie'].some(k => optionalFlag(rights[k])) &&
+  const guestAllowed = !!episodeId || rights.pay === 0 && rights.ugc_pay === 0 && !['arc_pay', 'ugc_pay_preview', 'movie'].some(k => optionalFlag(rights[k])) &&
     !['is_chargeable_season', 'is_upower_exclusive', 'is_upower_play', 'is_upower_preview'].some(k => optionalFlag(d[k]));
   const summary: VodDetail = { title, owner, parts: parts.map(p => ({ ...p.item })) };
   const about = vodAbout(d); if (about) summary.about = about;
@@ -90,7 +94,7 @@ export function parseVodDetail(raw: string, bvid: string): PrivateVodDetail {
   }
   // An unreadable AID only means overlays and comments read view themselves, as before.
   const aid = typeof d.aid === 'number' && Number.isSafeInteger(d.aid) && d.aid > 0 ? String(d.aid) : undefined;
-  return { summary, parts, guestAllowed, ...(aid ? { aid } : {}) };
+  return { summary, parts, guestAllowed, ...(aid ? { aid } : {}), ...(episodeId ? { episodeId } : {}) };
 }
 export function resolveVodPart(detail: PrivateVodDetail, part: number): PrivateVodPart {
   vodInteger(part, 1, 10000);
@@ -129,6 +133,8 @@ function source(raw: unknown, kind: 'video' | 'audio', now: number): PrivateVodT
   const s = record(t.SegmentBase ?? t.segment_base);
   const initialization = text(s.Initialization ?? s.initialization, 32), indexRange = text(s.indexRange ?? s.index_range, 32);
   const init = /^0-([0-9]{1,8})$/.exec(initialization), index = /^([0-9]{1,8})-([0-9]{1,8})$/.exec(indexRange);
+  // R22: the bridge manifest starts the index right after the header; a gap (seen on AV1) drops this track, not the video.
+  if (init && index && Number(index[1]) > Number(init[1]) + 1) throw new GuestVideoError('unsupported');
   if (!init || !index || Number(init[1]) < 8 || Number(index[1]) !== Number(init[1]) + 1 || Number(index[2]) < Number(index[1]) || Number(index[2]) > 16777216) throw new DomainError('invalid');
   return { url: cdn.url, ...(cdn.alternate ? { alternate: cdn.alternate } : {}), expiresAt: cdn.expiresAt, codec, bandwidth: vodInteger(t.bandwidth, 1, kind === 'video' ? 200000000 : 16000000), initialization, indexRange,
     ...(kind === 'video' ? { width: vodInteger(t.width, 1, 16384), height: vodInteger(t.height, 1, 8640) } : {}) };

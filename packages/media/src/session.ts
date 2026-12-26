@@ -11,7 +11,7 @@ export interface MediaTransport {
   recovery?(): 'source-range-retry' | undefined;
 }
 export interface MediaClosure { closed: boolean; decoderClosed: boolean; transportClosed: boolean; }
-export interface MediaSnapshot { state: PlayerState | 'loading' | 'closing' | 'closed'; timeMs: number; durationMs: number; seeking: boolean; buffering?: boolean; acceptedRate?: 1 | 2; failure?: MediaFailure; recovery?: 'source-range-retry'; }
+export interface MediaSnapshot { state: PlayerState | 'loading' | 'closing' | 'closed'; timeMs: number; durationMs: number; seeking: boolean; buffering?: boolean; acceptedRate?: 1 | 2; /** Where this item continues after a failure; kept when the player clock resets. */ resumeMs?: number; failure?: MediaFailure; recovery?: 'source-range-retry'; }
 export interface MediaObservation { reason: 'tick' | 'close' | 'ended' | 'error'; timeMs: number; durationMs: number; }
 export type MediaOutcome = 'ended' | 'failed';
 /** One-use media owner. A new source must wait for both closure acknowledgements.

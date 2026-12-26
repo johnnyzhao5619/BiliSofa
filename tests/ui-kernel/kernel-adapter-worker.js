@@ -5,9 +5,10 @@ const files = { 'guest-popular': 'guest-worker.js', 'public-video-search': 'sear
   // The account kernel (P0b): each private read goes to the per-request lane Worker its fixture already fakes.
   'watch-later-read': 'library-worker.js', 'history-read': 'library-worker.js', 'favorite-folders-read': 'library-worker.js', 'favorite-items-read': 'library-worker.js', 'follow-updates-read': 'library-worker.js',
   'recommendations-read': 'recommend-worker.js', 'public-read': 'public-read-worker.js' };
-let current;
+let current, bootstrap;
 onmessage = event => {
   const v = event.data;
+  if (v && v.kind === 'service-bootstrap') { bootstrap = v; return; }
   if (!v || v.version !== 1) return;
   if (v.type === 'boot') { postMessage({ version: 1, type: 'ready' }); return; }
   if (v.type === 'close') { if (current) current.worker.terminate(); current = undefined; postMessage({ version: 1, type: 'closed', confirmed: true }); return; }
@@ -27,5 +28,6 @@ onmessage = event => {
     postMessage({ version: 1, type: 'result', requestId: id, result });
   };
   worker.onerror = () => { if (!current || current.id !== id) return; current = undefined; postMessage({ version: 1, type: 'failed' }); };
+  worker.postMessage(bootstrap);
   worker.postMessage(identity ? { version: 1, operation: 'identity', scope: v.request.scope, mode: 'verify', account: v.request.account } : v.request);
 };

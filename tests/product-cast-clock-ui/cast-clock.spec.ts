@@ -1,8 +1,9 @@
 import {test,expect} from '@playwright/test';
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {setup,state,playing,send,hidden} from '../w06-cast-ui/fixture.ts';
 const seek=(seconds:number)=>'<Unit>REL_TIME</Unit><Target>00:00:'+String(seconds).padStart(2,'0')+'</Target>';
 test('frozen 0.42 reproduces redundant same-second native seek and the measured forward discontinuity',async({page})=>{
+ test.skip(!existsSync('dist/product-cast-seek-app/app.js'),'needs the frozen historical build, which is kept outside Git');
  await page.route('**/app.js',r=>r.fulfill({contentType:'text/javascript',body:readFileSync('dist/product-cast-seek-app/app.js','utf8')}));const f=await setup(page,'normal','native-seek-forward',0);await playing(page);await expect.poll(async()=>(await state(page)).time).toBeGreaterThanOrEqual(2000);expect((await send(f.queue,f.replies,'Seek',seek(2))).status).toBe(200);await expect.poll(async()=>(await state(page)).time).toBeGreaterThanOrEqual(5150);expect((await state(page)).calls.filter(x=>x==='seek')).toHaveLength(1);await hidden(page,true);expect(f.errors).toEqual([]);
 });
 test('F20 canonical current second completes without SDK seek, pause, reopen or a fabricated media position',async({page})=>{

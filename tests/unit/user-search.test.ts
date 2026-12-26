@@ -4,6 +4,7 @@ import {parseUserSearchCard,parseUserSearchRequest,parseUserSearchResult,type Us
 import {parseUserSearchBody} from '../../packages/bili-client/src/user-search.ts';
 import {SearchBodyError} from '../../packages/bili-client/src/search.ts';
 import {UserSearchWorker} from '../../apps/tv/src/platform/user-search-worker.ts';
+import { isServiceBootstrap } from './service-fixture.ts';
 const scope={accountId:'guest',generation:1,mediaSessionId:'user-search',requestId:'r1'};
 const preview=(i=0)=>({bvid:'BV'+String(i).padStart(10,'0'),title:'<em class="keyword">你好</em>投稿',duration:'2:6',play:'123',arcurl:'https://outside.invalid/',owner:'ignored'});
 const row=(i=0)=>({type:'bili_user',mid:i+1,uname:'合成UP',fans:123,videos:2,upic:'https://outside.invalid/',usign:'ignored',res:[preview(i),preview(i+4),preview(i+8)]});
@@ -41,7 +42,7 @@ test('UP result rejects cross-operation/error-prefix, duplicate identity, extra 
 });
 test('UP platform port dispatches only the user operation to the shared scoped Worker and confirms close',async()=>{
  const original=globalThis.Worker;const requests:UserSearchRequest[]=[];
- class Fake{onmessage:((e:{data:unknown})=>void)|undefined;onerror:(()=>void)|undefined;constructor(file:string){assert.equal(file,'search-worker.js');}postMessage(q:UserSearchRequest){requests.push(q);queueMicrotask(()=>this.onmessage?.({data:{...result(),scope:q.scope}}));}terminate(){}}
+ class Fake{onmessage:((e:{data:unknown})=>void)|undefined;onerror:(()=>void)|undefined;constructor(file:string){assert.equal(file,'search-worker.js');}postMessage(q:UserSearchRequest){if(isServiceBootstrap(q))return;requests.push(q);queueMicrotask(()=>this.onmessage?.({data:{...result(),scope:q.scope}}));}terminate(){}}
  globalThis.Worker=Fake as unknown as typeof Worker;
  try{const worker=new UserSearchWorker();assert.equal((await worker.run({version:1,scope,operation:'public-user-search',keyword:'你好',page:1},new AbortController().signal)).items.length,4);assert.equal(requests[0]!.operation,'public-user-search');await worker.dispose();}finally{globalThis.Worker=original;}
 });

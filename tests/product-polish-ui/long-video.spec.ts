@@ -7,7 +7,7 @@ test('ADR-115 a 30-hour video plays, keeps its place at 26 h and continues from 
  const errors=await setup(page,false);
  const api=readFileSync('tests/w04-media-ui/vod-api-fixture.js','utf8').replace('__FALLBACK__','off')
   .replace("part:'第一P',duration:8}","part:'第一P',duration:108000}").replace("const duration=input().includes('|222|')?9:8;","const duration=input().includes('|222|')?9:108000;");
- expect(api).toContain('duration:108000}');await page.route('**/vod-api/probe.js',route=>route.fulfill({contentType:'text/javascript',body:api}));
+ expect(api).toContain('duration:108000}');await page.route('**/pgc-read/probe.js',route=>route.fulfill({contentType:'text/javascript',body:api}));
  await playFromShelf(page,108000000);await tick(page,93600000);
  await expect(page.locator('.tv-player-time')).toContainText('26:00:00 / 30:00:00');
  await page.keyboard.press('Escape');await page.keyboard.press('Escape');await expect(page.locator('[data-focus-id^=shelf-popular-]').first()).toBeFocused();

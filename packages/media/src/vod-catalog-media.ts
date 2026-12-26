@@ -60,7 +60,7 @@ export class VodCatalogMedia implements VodMedia {
     if(this.closing||this.reported)return;this.reported=true;const closure=await this.close();
     this.finished('failed',closure,{phase:'source',reason:error instanceof DomainError?error.code:'unknown'});
   }
-  snapshot():MediaSnapshot{return this.media?.snapshot()??{state:this.closing?'closed':'loading',timeMs:0,durationMs:0,seeking:false};}
+  snapshot():MediaSnapshot{return {...(this.media?.snapshot()??{state:this.closing?'closed':'loading',timeMs:0,durationMs:0,seeking:false}),resumeMs:this.position};}
   toggle():void {
     if(this.closing||!this.media)return;const before=this.media.snapshot();this.media.toggle();const after=this.media.snapshot();
     if(['playing','paused'].includes(before.state)&&['playing','paused'].includes(after.state))this.paused=after.state==='paused';

@@ -53,7 +53,7 @@ body.product-instant #overlays>section.vod-rate-picker{inset:160px 64px auto aut
 .product-polish .tv-content .tv-card{transition:transform .12s ease-out}.product-polish .tv-content .tv-card:focus{transform:scale(1.05);box-shadow:0 18px 40px #000a;outline-offset:6px}
 @media(prefers-reduced-motion:reduce){.product-polish .tv-content .tv-card,.product-polish .tv-player-seek progress{transition:none}.product-polish .tv-content .tv-card:focus{transform:none;box-shadow:none}}
 .tv-shelves{display:flex;flex-direction:column;gap:0}.tv-shelf h2{font-size:var(--tv-fs-section);line-height:1.3;margin:8px 0 0}.tv-shelf-row{display:flex;gap:28px;overflow-x:auto;overflow-y:visible;padding:48px 24px 24px;margin:0 -24px;scroll-behavior:auto;scrollbar-width:none}.tv-shelf-row::-webkit-scrollbar{display:none}
-.tv-shelf-row>.tv-card,.tv-shelf-row>.tv-card-skeleton{flex:0 0 340px}.tv-shelf-row>.tv-shelf-more,.tv-shelf-row>[data-focus-id^=shelf-retry]{flex:0 0 220px;align-self:flex-start;min-height:191px;margin:0}.tv-shelf-status{margin:0;color:var(--tv-muted);font-size:24px;min-height:0}.tv-shelf-status:empty{display:none}.tv-shelf-tail{margin:24px 0 48px}
+.tv-shelf-row>.tv-card,.tv-shelf-row>.tv-card-skeleton{flex:0 0 340px}.tv-shelf-row>.tv-shelf-more,.tv-shelf-row>[data-focus-id^=shelf-retry]{flex:0 0 220px;align-self:flex-start;min-height:191px;margin:0}.tv-shelf-status{margin:0;color:var(--tv-muted);font-size:24px;line-height:1.3;min-height:0}.tv-shelf-status:empty{display:none}.tv-shelf-tail{margin:24px 0 48px}
 .product-polish #overlays>section.tv-detail.tv-detail-page{inset:0;max-height:none;min-height:0;border:0;border-radius:0;padding:96px 128px 64px 128px;box-shadow:none;background:var(--tv-bg)}.tv-detail-page .tv-detail-header{grid-template-columns:768px minmax(0,1fr);gap:56px}.tv-detail-page h2{font-size:52px}
 .tv-detail-parts{display:flex;flex-wrap:wrap;gap:16px;margin-top:20px}.tv-detail-parts button{min-height:64px;font-size:26px;margin:0}
 .product-polish .tv-home>[hidden],.product-polish .tv-shelf-area[hidden]{display:none}
@@ -115,17 +115,17 @@ body.product-instant #overlays>section.vod-rate-picker{inset:160px 64px auto aut
 .tv-player-quick[hidden]{display:none}
 /* ADR-114 home: one small identity line instead of the tagline and page title. */
 .tv-content h1.tv-home-identity{margin:0;font-size:var(--tv-fs-aux);font-weight:400;line-height:1.4;color:var(--tv-muted)}
-/* ADR-114 shelf states: card-sized skeletons while a row loads; a failed row is one line (reason, 重试, 查看更多). */
+/* ADR-114 shelf states, R16: loading, cards, empty and failed rows share one height, and the status sits beside the
+ * heading, so a row that settles never moves the rows below it. */
+.tv-shelf{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:24px}
+.tv-shelf>.tv-shelf-row{flex:0 0 calc(100% + 48px)}
+.tv-shelf>.tv-shelf-row:not(.tv-category-row){box-sizing:border-box;height:392px}
+.tv-shelf-row .tv-card-title{height:2.8em}
 .tv-card-skeleton{display:flex;flex-direction:column}
 .tv-card-skeleton .tv-card-picture{background:var(--tv-panel)}
 .tv-card-skeleton i{display:block;height:24px;margin:16px 0 0;border-radius:8px;background:var(--tv-panel)}
 .tv-card-skeleton i+i{width:55%;height:18px;margin-top:12px}
 .tv-shelf-loading .tv-shelf-status{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.tv-shelf-failed{display:flex;flex-wrap:wrap;align-items:center;column-gap:24px;padding:0 0 20px}
-.tv-shelf-failed>h2{flex:0 0 100%;margin-bottom:12px}
-.tv-shelf-failed .tv-shelf-status{order:1;font-size:var(--tv-fs-aux)}
-.tv-shelf-failed .tv-shelf-row{order:2;gap:16px;margin:0;padding:8px;overflow:visible}
-.tv-shelf-failed .tv-shelf-row>button{flex:none;align-self:center;min-height:60px;padding:10px 24px}
 /* ADR-114 "小电视" focus: two short antennas above a focused content card's outline. Content cards only; the
  * reduced-motion rule drops the lift, not the antennas. */
 .tv-content .tv-card{position:relative}
@@ -160,7 +160,8 @@ body.product-instant #overlays>section.vod-rate-picker{inset:160px 64px auto aut
 .tv-category-row>button{flex:none;min-height:64px;margin:0;padding:10px 28px;font-size:var(--tv-fs-card)}
 /* ADR-116 综合: one UP row and one 番剧影视 row above the video results, four cards and “全部” each. */
 .tv-search-mixed:empty{display:none}
-.tv-search-mixed-row{display:flex;flex-wrap:wrap;gap:16px;margin:0 0 20px}
+.tv-search-mixed-row{display:flex;flex-wrap:wrap;align-content:flex-start;gap:16px;margin:0 0 20px;min-height:368px}
+.tv-search-mixed-row>p{margin:0;color:var(--tv-muted)}
 .tv-search-mixed-row>h3{flex:0 0 100%;margin:0;font-size:var(--tv-fs-aux);font-weight:400;color:var(--tv-muted)}
 .tv-search-mixed-row>button{flex:0 0 calc((100% - 64px)/5);min-width:0;margin:0}
 

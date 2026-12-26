@@ -141,7 +141,8 @@ export class TvShell {
       if (action.kind !== 'modal' || action.id !== frame.id) { this.block(); return; }
       frame.node.remove();
       const previous = this.modals[this.modals.length - 1]?.node ?? this.root;
-      previous.inert = false; this.focus.leaveModal(previous); previous.scrollTop = action.anchor.scrollTop;
+      // Scroll first: focusing may refresh rows above the card and correct the scroll for them (R16).
+      previous.inert = false; previous.scrollTop = action.anchor.scrollTop; this.focus.leaveModal(previous);
       if (!result.closed) this.block();
     })().finally(() => { this.closingModal = undefined; });
     return this.closingModal;

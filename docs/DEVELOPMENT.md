@@ -21,13 +21,13 @@
 ```sh
 npm run check        # tsc、依赖边界、文档门禁（tools/check-docs.mjs）
 npm test
-npm run build:app    # dist/bilisofa-app
+npm run build:app    # dist/bilisofa-configured-app
 npm run test:ui:app  # 保留的产品合成UI套件（tests/config/playwright.app.config.ts）
 npm run package:app  # 校验UI/native来源、CSP/权限、固定路由后生成未签名WGT
 npm run test:package:app
 ```
 
-签名与部署须用户逐版本授权（升级安装，不清数据）：`npm run sign:app`、`npm run deploy:app`。私密签名/部署记录按版本命名（`signed-app-<版本>-manifest.json`等），不改写更早版本的记录。新一轮修正提升`foundation-config.xml`中的版本号即可，不再新增变体参数。SDB连不上而电视可达时，先`sdb kill-server`/`start-server`再`connect`，只重连一次，不循环重试；若后台服务无法写`/tmp/sdb.log`而退出，可前台运行`sdb fork-server server`。Playwright与会修改stage的打包负例都使用同一stage/4173端口，须串行运行。
+签名与部署须用户逐版本授权（升级安装，不清数据）：`npm run sign:app`、`npm run deploy:app`。私密签名/部署记录按版本命名（`signed-app-<版本>-manifest.json`等），不改写更早版本的记录。新一轮修正提升`foundation-config.xml`中的版本号即可，不再新增变体参数。Tizen 10.0上停止应用须用包名（`sdb shell 0 kill BiliSofa01`），否则随后的调试启动会挂住；电视刚开机时SDB会断开连接，等一会儿再连。SDB连不上而电视可达时，先`sdb kill-server`/`start-server`再`connect`，只重连一次，不循环重试；若后台服务无法写`/tmp/sdb.log`而退出，可前台运行`sdb fork-server server`。Playwright与会修改stage的打包负例都使用同一stage/4173端口，须串行运行。
 
 提交前自检：`npm run check`、`npm test`，均在本地运行。GitHub Actions（`.github/workflows/ci.yml`）只保留手动触发，推送和PR不会启动它；文档门禁限制状态页的体积与形状（单一已安装行、无前一安装版历史行、开头段落≤400字、不写带日期的“用户要求先不…”边界、仓库内相对链接可达），**本条由机器门禁强制**：状态页每次只多写一点历史，单次看不出问题，纯文档约定没有任何东西会因此变红；历史记入[签名与部署记录](SIGNING_DEVICE_RECORD.md)、证据README或`docs/archive`。
 

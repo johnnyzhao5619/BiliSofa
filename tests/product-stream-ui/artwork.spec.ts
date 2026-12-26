@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {buildSync} from 'esbuild';
 import {deflateSync} from 'node:zlib';
-const harness=buildSync({stdin:{contents:"import {CoverArt,clearCovers} from './apps/tv/src/platform/cover-art.ts';Object.assign(globalThis,{artHarness:{CoverArt,clearCovers}});",resolveDir:process.cwd()},bundle:true,platform:'browser',format:'iife',write:false}).outputFiles[0]!.text;
+const harness=buildSync({stdin:{contents:"import {activateServiceProfile} from './packages/contracts/src/service-configuration.ts';import profile from './apps/tv/service-providers/bilibili-web.json';import {CoverArt,clearCovers} from './apps/tv/src/platform/cover-art.ts';activateServiceProfile(profile);Object.assign(globalThis,{artHarness:{CoverArt,clearCovers}});",resolveDir:process.cwd()},bundle:true,platform:'browser',format:'iife',write:false}).outputFiles[0]!.text;
 function image(): Buffer { const crc = (b: Buffer) => { let c = 0xffffffff; for (const n of b) {
     c ^= n;
     for (let i = 0; i < 8; i++)

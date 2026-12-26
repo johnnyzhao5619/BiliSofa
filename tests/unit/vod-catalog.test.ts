@@ -77,6 +77,18 @@ test('F06 large but bounded SegmentBase and alternate audio codecs remain explic
   assert.deepEqual(parsed.summary.audios.map(a => a.codec), ['aac', 'aac', 'eac3', 'flac']);
   assert.throws(() => selectVodPlan(parsed, { catalogId: id, videoKey: 'v0', audioKey: 'a2' }, caps, now));
 });
+test('R22 a track with a gap between its header and its index is skipped alone; without another track the video is unsupported', () => {
+  const part = resolveVodPart(parseVodDetail(JSON.stringify(detail()), bvid), 2), input = playback();
+  const gap = { Initialization: '0-1070', indexRange: '1243-2858' }, av1 = track('video', { codecs: 'av01.0.08M.08.0.110.01.01.01.0', SegmentBase: gap });
+  const parse = (dash: object) => parseVodPlayback(JSON.stringify({ ...input, data: { ...input.data, dash: { ...input.data.dash, ...dash } } }), part, id, now);
+  const parsed = parse({ video: [av1, ...input.data.dash.video], audio: [track('audio', { SegmentBase: gap }), track('audio', { id: 30216, bandwidth: 64000 })] });
+  assert.deepEqual(parsed.summary.videos.map(v => [v.key, v.codec]), [['v0', 'avc'], ['v1', 'hevc']]); assert.equal(parsed.video.length, 2);
+  assert.deepEqual(parsed.audio.map(a => a.bandwidth), [64000]);
+  const plan = selectVodPlan(parsed, { catalogId: id, videoKey: 'v0', audioKey: 'a0' }, caps, now);
+  assert.equal(plan.video.codec, 'avc1.640028'); assert.equal(plan.audio.bandwidth, 64000);
+  assert.throws(() => parse({ video: [av1] }), { reason: 'unsupported' });
+  assert.throws(() => parse({ video: [track('video', { SegmentBase: { Initialization: '0-999', indexRange: '998-1200' } }), track('video')] }), { code: 'invalid' });
+});
 test('F06 public detail rejects private/foreign fields and capability filtering checks quality and frame rate independently', () => {
   const parsed = parseVodDetail(JSON.stringify(detail()), bvid);
   assert.deepEqual(parseVodDetailSummary(parsed.summary), parsed.summary);
@@ -90,4 +102,12 @@ test('F06 public detail rejects private/foreign fields and capability filtering 
 test('ADR-112 the private detail keeps the source AID when it is a safe positive integer, and only then', () => {
   assert.equal(parseVodDetail(JSON.stringify({ ...detail(), data: { ...detail().data, aid: 987654321 } }), bvid).aid, '987654321');
   for (const aid of [undefined, 0, -1, '987654321', 1.5, 9007199254740992]) assert.equal(parseVodDetail(JSON.stringify({ ...detail(), data: { ...detail().data, aid } }), bvid).aid, undefined);
+});
+test('R25 a video that redirects to a bangumi episode keeps its episode number privately; any other redirect stays refused', () => {
+  const at = (redirect_url: unknown, rights = {}) => parseVodDetail(JSON.stringify({ ...detail(), data: { ...detail().data, redirect_url, rights: { ...detail().data.rights, ...rights } } }), bvid);
+  const episode = at('https://www.example.test/bangumi/play/ep555', { pay: 1 });
+  assert.equal(episode.episodeId, '555'); assert.equal(episode.guestAllowed, true); assert.ok(!JSON.stringify(episode.summary).includes('555'));
+  assert.equal(at('').episodeId, undefined);
+  for (const other of ['https://www.example.test/bangumi/play/ss555', 'https://www.example.test/bangumi/play/ep0', 'https://www.example.test/festival/x?to=/bangumi/play/ep555', 'http://www.example.test/bangumi/play/ep555', 555])
+    assert.throws(() => at(other), { reason: 'unsupported' });
 });

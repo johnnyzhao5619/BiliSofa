@@ -87,7 +87,9 @@ worker.onmessage = event => {
       if (v.kind !== 'init' || event.ports.length) throw new DomainError('invalid');
       owner = vodNonce(v.owner); const caps = parseVodCapabilities(v.capabilities);
       let account = v.account === undefined ? undefined : parsePrivateAccount(v.account);
-      const seasonId = v.seasonId === undefined ? undefined : pgcId(v.seasonId), directory = seasonId ? 'pgc-read' : 'vod-api';
+      const seasonId = v.seasonId === undefined ? undefined : pgcId(v.seasonId);
+      // R25: pgc-read is vod-api plus the two episode reads, so an ordinary video that turns out to be an episode can play too.
+      const directory = 'pgc-read';
       const configuration = { arguments: [], noInitialRun: true, noExitRuntime: true,
         onRuntimeInitialized() {
           if (poisoned) return;

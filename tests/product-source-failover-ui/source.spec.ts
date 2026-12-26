@@ -18,7 +18,7 @@ async function begin(page:Page,failing:string,play=true){
  const errors=await setup(page,false);
  // Registered after the shared fixtures, so these answer first.
  await page.route('**/vod/probe.js',route=>route.fulfill({contentType:'text/javascript',body:bridge}));
- await page.route('**/vod-api/probe.js',route=>route.fulfill({contentType:'text/javascript',body:api(failing)}));
+ await page.route('**/pgc-read/probe.js',route=>route.fulfill({contentType:'text/javascript',body:api(failing)}));
  if(play)await playFromShelf(page);return errors;
 }
 async function help(page:Page){

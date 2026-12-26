@@ -17,7 +17,7 @@ async function begin(page:Page,variant='normal'){
  const errors=await setup(page,false);let reads=0;
  await page.route('**/catalog/manifest.json',r=>r.fulfill({body:'{}'}));
  await page.route('**/catalog/probe.js',r=>{reads++;return r.fulfill({contentType:'text/javascript',body:catalog(variant)});});
- await page.route('**/vod-api/probe.js',r=>r.fulfill({contentType:'text/javascript',body:api}));
+ await page.route('**/pgc-read/probe.js',r=>r.fulfill({contentType:'text/javascript',body:api}));
  expect(api).toContain('mid:777');
  return {errors,reads:()=>reads};
 }

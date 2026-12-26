@@ -1,5 +1,6 @@
 import type { HoldHandlers } from '../ui/hold.ts';
 import {ContinuousGrid} from '../ui/continuous-grid.ts';
+import { keepPlace } from '../ui/keep-place.ts';
 import { DomainError, type PopularCard } from '../../../../packages/contracts/src/index.ts';
 import type { SearchHistoryStore } from '../../../../packages/contracts/src/search-history.ts';
 import type { ProfileStore } from '../../../../packages/contracts/src/local-profile.ts';
@@ -40,6 +41,7 @@ interface Services {
 }
 const types = [['all', '综合'], ['video', '视频'], ['up', 'UP主'], ['pgc', '番剧影视']] as const;
 const MIXED = 4;
+const mixedKinds = [['up', 'UP主'], ['pgc', '番剧影视']] as const;
 /** Shared query and type state; no SDK/network globals or page-level key owner. */
 export function productSearch(owner: ResourceOwner, shell: TvShell, memory: SearchMemory, services: Services): HTMLElement {
   const button = (id: string, label: string, action: () => void) => productButton(id, label, () => { if (!owner.signal.aborted) action(); });
@@ -107,7 +109,7 @@ export function productSearch(owner: ResourceOwner, shell: TvShell, memory: Sear
     void read(1,true,true); });
   paging.append(refresh);
   const mixed = document.createElement('div'); mixed.className = 'tv-search-mixed'; mixed.setAttribute('aria-label', '综合结果');
-  const feed=new ContinuousGrid(owner,grid,{load:page=>read(page),restored:page=>{memory.pages[memory.type]=page;},top:()=> 'search-type-'+memory.type,left:()=> 'keyword-key-f',bottom:()=> 'search-refresh'});
+  const feed=new ContinuousGrid(owner,grid,{load:page=>read(page),restored:page=>{memory.pages[memory.type]=page;},top:()=>[...mixed.children].reverse().map(row=>row.querySelector('button')?.dataset.focusId).find(Boolean)??'search-type-'+memory.type,left:()=> 'keyword-key-f',bottom:()=> 'search-refresh'});
   function detail(entry: SearchEntry): void {
     if (owner.signal.aborted)
       return;
@@ -171,11 +173,11 @@ export function productSearch(owner: ResourceOwner, shell: TvShell, memory: Sear
     tabButtons.forEach((b, i) => { b.setAttribute('aria-pressed', String(b.dataset.focusId === typeId)); b.disabled = blocked; b.dataset.left = tabButtons[i - 1]?.dataset.focusId ?? 'nav-search'; b.dataset.right = tabButtons[i + 1]?.dataset.focusId ?? b.dataset.focusId; b.dataset.up = 'search-input'; b.dataset.down = buttons[0]?.dataset.focusId ?? 'search-input'; });
     const enabled = [refresh].filter(b => !b.disabled && !b.hidden);
     // 综合 rows sit between the type tabs and the video grid; each row's “全部” opens that tab.
-    const rows = [...mixed.querySelectorAll<HTMLElement>('.tv-search-mixed-row')].map(row => [...row.querySelectorAll<HTMLButtonElement>('button')]);
+    const rows = [...mixed.querySelectorAll<HTMLElement>('.tv-search-mixed-row')].map(row => [...row.querySelectorAll<HTMLButtonElement>('button')]).filter(row => row.length);
     buttons.forEach((b, i) => { b.dataset.left = buttons[i - 1]?.dataset.focusId ?? 'nav-search'; b.dataset.right = buttons[i + 1]?.dataset.focusId ?? b.dataset.focusId; b.dataset.up = typeId; b.dataset.down = enabled[0]?.dataset.focusId ?? typeId; });
     enabled.forEach((b, i) => { b.dataset.left = enabled[i - 1]?.dataset.focusId ?? 'nav-search'; b.dataset.right = enabled[i + 1]?.dataset.focusId ?? b.dataset.focusId; b.dataset.up = buttons[0]?.dataset.focusId ?? typeId; b.dataset.down = b.dataset.focusId; });
     rows.forEach((row, r) => row.forEach((b, i) => { b.dataset.left = row[i - 1]?.dataset.focusId ?? 'nav-search'; b.dataset.right = row[i + 1]?.dataset.focusId ?? b.dataset.focusId; b.dataset.up = rows[r - 1]?.[Math.min(i, rows[r - 1]!.length - 1)]?.dataset.focusId ?? typeId; b.dataset.down = rows[r + 1]?.[Math.min(i, rows[r + 1]!.length - 1)]?.dataset.focusId ?? buttons[Math.min(i, 3)]?.dataset.focusId ?? b.dataset.focusId; }));
-    if (rows.length) { const last = rows.at(-1)!; buttons.slice(0, 4).forEach((b, i) => { b.dataset.up = last[Math.min(i, last.length - 1)]?.dataset.focusId ?? typeId; }); tabButtons.forEach(b => { b.dataset.down = rows[0]![0]?.dataset.focusId ?? b.dataset.down; }); }
+    if (rows.length) { tabButtons.forEach(b => { b.dataset.down = rows[0]![0]?.dataset.focusId ?? b.dataset.down; }); }
     feed.wire();
     if (pad) for (const row of rows) if (row[0]) row[0].dataset.left = 'keyword-key-f';
     // The left edge of the result column belongs to the keyword pad. It is explicit: a
@@ -209,6 +211,9 @@ export function productSearch(owner: ResourceOwner, shell: TvShell, memory: Sear
       controls();
       return;
     }
+    // R16: both 综合 rows take their place before the results, so nothing is pushed down when they arrive.
+    const reserve = tab === 'all' && page === 1 && !mixed.childElementCount;
+    if (reserve) keepPlace(() => mixed.append(...mixedKinds.map(([, label]) => { const row = document.createElement('div'), heading = document.createElement('h3'), note = document.createElement('p'); row.className = 'tv-search-mixed-row'; heading.textContent = label; note.textContent = '正在搜索'; row.append(heading, note); return row; })));
     const active = document.activeElement as HTMLElement | null, focusId = active?.dataset.focusId ?? shell.navigation.current.anchor.focusId;
     status.textContent = `正在搜索“${keyword}” · ${types.find(t => t[0] === tab)![1]}`;
     try {
@@ -227,7 +232,7 @@ export function productSearch(owner: ResourceOwner, shell: TvShell, memory: Sear
       });
       {const currentArt=art;feed.commit(sourceKey,page,rendered,result.noMore,25,1,()=>currentArt.close());}
       status.textContent = `“${keyword}” · ${types.find(t => t[0] === tab)![1]} · ${result.items.length ? '向下浏览更多' : '暂无结果'}${page === 10 && !noMore ? ' · 已到本次浏览上限' : ''}`;
-      if (tab === 'all' && page === 1 && !mixed.childElementCount) void mixedRows(mixedEpoch, keyword);
+      if (reserve) void mixedRows(mixedEpoch, keyword);
       controls();
       const now = document.activeElement as HTMLElement | null;
       if (!retained && !document.querySelector('#overlays>section') && (now === active || now === document.body || node.contains(now))) {
@@ -239,6 +244,7 @@ export function productSearch(owner: ResourceOwner, shell: TvShell, memory: Sear
       feed.failure();
       if (owner.signal.aborted || ticket !== epoch)
         return;
+      if (reserve) mixed.replaceChildren();
       blocked = error instanceof DomainError && error.code === 'unknown'; focusResults = false;
       const code = error instanceof ProductSearchError ? error.detail : error instanceof DomainError ? error.code : 'invalid';
       status.textContent = blocked ? '资源关闭未确认，请退出并重新打开应用' : `搜索暂时无法完成，可重试或更换关键词${grid.childElementCount ? '；下方保留上次同类结果' : ''}`; status.title = String(code);
@@ -251,18 +257,18 @@ export function productSearch(owner: ResourceOwner, shell: TvShell, memory: Sear
     }
   }
   /** ADR-116: after the videos, the first UP and 番剧影视 results, one request each and one after the other. A row
-   * that fails, is empty, or is overtaken by another read is simply not shown. */
+   * that fails or is empty goes away, unless the viewer is below it: then it says so and keeps its place (R16). */
   async function mixedRows(ticket: number, keyword: string): Promise<void> {
     // Its own reader and its own epoch: the grid reading its next page does not cancel these rows.
-    for (const [kind, label] of [['up', 'UP主'], ['pgc', '番剧影视']] as const) {
-      let items: SearchEntry[];
-      try { items = (await mixedReader.read(kind, keyword, 1)).items.slice(0, MIXED); } catch { if (owner.signal.aborted || ticket !== mixedEpoch) return; continue; }
+    const rows = [...mixed.children];
+    for (const [index, [kind, label]] of mixedKinds.entries()) {
+      const row = rows[index]!; let items: SearchEntry[] = [], failed = false;
+      try { items = (await mixedReader.read(kind, keyword, 1)).items.slice(0, MIXED); } catch { failed = true; }
       if (owner.signal.aborted || ticket !== mixedEpoch || memory.type !== 'all' || memory.keyword !== keyword) return;
-      if (!items.length) continue;
-      const row = document.createElement('div'), heading = document.createElement('h3'); row.className = 'tv-search-mixed-row'; heading.textContent = label;
+      if (!items.length) { if (grid.contains(document.activeElement)) row.lastElementChild!.textContent = failed ? `${label}暂时无法读取` : `没有相关${label}`; else row.remove(); continue; }
       const cards = items.map((entry, i) => libraryCard({ id: `search-mixed-${kind}-${i}`, title: entry.kind === 'up' ? entry.card.name : entry.card.title, subtitle: entry.kind === 'up' ? `${entry.card.videos} 投稿 · ${entry.card.fans} 粉丝` : entry.kind === 'pgc' ? [entry.card.category, entry.card.status].filter(Boolean).join(' · ') : '', badge: label }, owner.signal, () => detail(entry), art));
       const all = button(`search-mixed-${kind}-all`, `全部${label}`, () => tabButtons.find(b => b.dataset.focusId === 'search-type-' + kind)?.click());
-      row.append(heading, ...cards, all); mixed.append(row); wire();
+      row.lastElementChild!.replaceWith(...cards, all); wire();
     }
   }
   if (pad) { const main = document.createElement('div'), split = document.createElement('div'); main.className = 'tv-search-main'; split.className = 'tv-search-split'; main.append(tools, tabs, status, recent, mixed, grid, paging); split.append(pad.node, main); node.append(lead, title, split); }

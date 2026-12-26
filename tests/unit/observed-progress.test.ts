@@ -4,6 +4,7 @@ import { WatchObservation } from '../../packages/media/src/watch-observation.ts'
 import { parseObservedReceipt } from '../../packages/contracts/src/observed-progress.ts';
 import { ObservedProgress } from '../../apps/tv/src/platform/observed-progress.ts';
 import type { AccountVault } from '../../apps/tv/src/platform/account-vault.ts';
+import { isServiceBootstrap } from './service-fixture.ts';
 const now = () => Math.floor(Date.now() / 1000), receipt = () => ({ startedAtSec: now() - 20, positionSec: 20, realSec: 19, wallSec: 20 });
 test('G3 only actual uninterrupted normal playback creates a receipt, without requiring an SDK speed label', () => {
   const w = new WatchObservation(0, Date.now() - 20000);
@@ -45,7 +46,7 @@ function fixture(target = true) {
       operation: string;
       scope: object;
       control?: string;
-    }) { calls.push(q.operation); queueMicrotask(() => { if (q.operation === 'observed-progress-post')
+    }) { if (isServiceBootstrap(q)) return; calls.push(q.operation); queueMicrotask(() => { if (q.operation === 'observed-progress-post')
       this.onmessage?.({ data: { version: 1, operation: q.operation, scope: q.scope, closed: true, attempted: true, code: 'progress.post_accepted_closed' } } as MessageEvent);
     else {
       this.onmessage?.({ data: { version: 1, operation: 'account-probe', scope: q.scope, kind: 'view', view: { name: 'synthetic', uidSuffix: '3456', lastPlayTime: target ? 20000 : 0, progressCid: target ? '42548528128' : '0', restored: true } } } as MessageEvent);

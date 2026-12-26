@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { parsePopularBody } from '../../packages/bili-client/src/popular.ts';
 import { parsePopularRequest, parsePopularResult, type PopularResult } from '../../packages/contracts/src/index.ts';
 import { PopularWorker } from '../../apps/tv/src/platform/popular-worker.ts';
+import { isServiceBootstrap } from './service-fixture.ts';
 const scope = { accountId: 'guest', generation: 1, mediaSessionId: 'guest-popular', requestId: 'r1' };
 const card = { bvid: 'BV0000000001', title: '<img onerror=bad>仅作为文本', owner: '合成UP主', durationSec: 125, views: 123 };
 const body = (items: unknown[] = [{ bvid: card.bvid, title: card.title, owner: { name: card.owner }, duration: 125, stat: { view: 123 } }]) => JSON.stringify({ code: 0, data: { list: items, no_more: false } });
@@ -33,7 +34,7 @@ function fixture() {
   class FakeWorker {
     onmessage?: (event: { data: unknown }) => void; onerror?: () => void; sent: unknown[] = []; terminated = false;
     constructor(url: string) { assert.equal(url, 'guest-worker.js'); workers.push(this); }
-    postMessage(value: unknown) { this.sent.push(value); }
+    postMessage(value: unknown) { if (!isServiceBootstrap(value)) this.sent.push(value); }
     terminate() { this.terminated = true; }
     reply(value: unknown) { this.onmessage?.({ data: value }); }
   }

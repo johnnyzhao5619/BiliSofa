@@ -15,6 +15,8 @@ let active: IdentityRequest | undefined, phase: 'unloaded' | 'loading' | 'runnin
 let stopped = false, completed = false, key = '', confirmed = false, expected: number | undefined;
 let poll: ReturnType<typeof setTimeout> | undefined, deferred: ReturnType<typeof setTimeout> | undefined;
 let deadline = 0, code: ErrorCode = 'unknown';
+/** curl: DNS, connect, partial body, timeout, TLS connect, empty reply, send and receive failures. Certificate errors are not here. */
+const TRANSIENT = [6, 7, 18, 28, 35, 52, 55, 56];
 let final: { kind: 'authenticated'; account: PrivateAccount } | { kind: 'verified'; identity: AccountIdentity } | undefined;
 function send(data: Record<string, unknown>): void {
   if (active && !completed) port.postMessage(parseIdentityEvent({ version: 1, operation: 'identity', scope: active.scope, ...data }));
@@ -81,7 +83,12 @@ function response(operation: number): void {
   if (operation !== expected) throw new DomainError('invalid'); expected = undefined;
   const m = port.Module!, status = m._auth_http_status(), rc = m._auth_curl_status();
   if (!Number.isInteger(rc) || rc < 0 || rc > 127 || !Number.isInteger(status) || status < 0 || status > 599) throw new DomainError('invalid');
-  if (rc !== 0 || status !== 200) { m._auth_response_clear(); stop('network'); return; }
+  if (rc !== 0 || status !== 200) {
+    m._auth_response_clear();
+    // After the QR is shown, a dropped poll or account read is asked again until the login deadline.
+    if (operation > 0 && active?.mode === 'login' && (TRANSIENT.includes(rc) || rc === 0 && status >= 500)) { poll = setTimeout(() => begin(operation), 2000); return; }
+    stop('network'); return;
+  }
   let raw: Record<string, unknown>;
   try { raw = record(JSON.parse(memory(m._auth_body_ptr(), m._auth_body_length(), 131072))); } finally { m._auth_response_clear(); }
   if (raw.code !== 0) { stop(raw.code === -101 ? 'login' : raw.code === -403 ? 'permission' : 'network'); return; }

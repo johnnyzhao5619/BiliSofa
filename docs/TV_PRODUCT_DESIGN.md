@@ -62,11 +62,11 @@ flowchart LR
 
 首页为货架（继续观看/推荐/热门/排行榜，行尾“查看更多”进入网格），详情为整页并带分P列表（ADR-091）。首页不放占大半屏的装饰hero。存在本机记录时首行“继续观看”，否则直接推荐/热门。每张卡一个焦点，不在封面上嵌一排小按钮；短按确认直接播放，长按打开卡片菜单（ADR-113）。
 
-视觉基线（[ADR-114](https://github.com/johnnyzhao5619/BiliSofa/blob/a709767e0fd4b6eef741bd3193bafa6348ca0ff8/docs/adr/114-tv-layout-and-visual-pass.md)）：样式变量集中在`body.product-ui`（颜色、字号四档`--tv-fs-page/section/card/aux`=48/36/28/22px、圆角14px、焦点5px粉色外轮廓）。首页只留一行身份小字，首屏约2.4排货架；货架卡改为340px宽（一行约4.6张，露出下一张），标题28px最多两行、“UP · 播放数”22px紧贴标题；“查看更多”网格仍为每行4张、标题保留两行高度。加载中的货架显示同尺寸骨架卡，失败的货架只占一行。内容卡片聚焦时外轮廓上方加两根“天线”（唯一的特色元素，其余界面保持克制）。封面模糊背景当前关闭（`BACKDROP_ENABLED`）：设备上装载封面会拖慢方向键。
+视觉基线（[ADR-114](https://github.com/johnnyzhao5619/BiliSofa/blob/a709767e0fd4b6eef741bd3193bafa6348ca0ff8/docs/adr/114-tv-layout-and-visual-pass.md)）：样式变量集中在`body.product-ui`（颜色、字号四档`--tv-fs-page/section/card/aux`=48/36/28/22px、圆角14px、焦点5px粉色外轮廓）。首页只留一行身份小字，首屏约2.4排货架；货架卡改为340px宽（一行约4.6张，露出下一张），标题28px固定两行高度、“UP · 播放数”22px紧贴标题；“查看更多”网格仍为每行4张、标题保留两行高度。加载中的货架显示同尺寸骨架卡，空的和失败的货架与有卡片时同高，原因写在行标题旁，“重试”在行内（R16）。内容卡片聚焦时外轮廓上方加两根“天线”（唯一的特色元素，其余界面保持克制）。封面模糊背景当前关闭（`BACKDROP_ENABLED`）：设备上装载封面会拖慢方向键。
 
 时间显示（ADR-115）：一小时以内为`m:ss`，一小时以上为`h:mm:ss`；媒体时长上限7天。
 
-首页先显示上次的快照再原位刷新，排行榜下是一行分区直达；各行进页后依次读取，不等焦点；登录时全站排行用本人会话，被B站风控拒绝时写明代码和剩余秒数（ADR-116、[ADR-117](https://github.com/johnnyzhao5619/BiliSofa/blob/a709767e0fd4b6eef741bd3193bafa6348ca0ff8/docs/adr/117-ranking-session-refusal-and-row-order.md)）。刷新时内容不跳动的规则见实施计划第1项。搜索默认“综合”：视频结果上方各一行UP主与番剧影视。
+首页先显示上次的快照再原位刷新，排行榜下是一行分区直达；各行进页后依次读取，不等焦点；登录时全站排行用本人会话，被B站风控拒绝时写明代码和剩余秒数（ADR-116、[ADR-117](https://github.com/johnnyzhao5619/BiliSofa/blob/a709767e0fd4b6eef741bd3193bafa6348ca0ff8/docs/adr/117-ranking-session-refusal-and-row-order.md)）。刷新时内容不跳动的规则见[电视UI合同](TV_UI.md)。搜索默认“综合”：视频结果上方各一行UP主与番剧影视。
 
 封面通过已实现的通用DTO与受限图床合同加载，保持内容与图片来源对应。无封面用随包、可访问的统一后备图和标题；不使用随机网络图冒充视频，不把样例画面当真实加载成功。
 

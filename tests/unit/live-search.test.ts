@@ -4,6 +4,7 @@ import {parseLiveSearchCard,parseLiveSearchRequest,parseLiveSearchResult,type Li
 import {parseLiveSearchBody} from '../../packages/bili-client/src/live-search.ts';
 import {SearchBodyError} from '../../packages/bili-client/src/search.ts';
 import {LiveSearchWorker} from '../../apps/tv/src/platform/live-search-worker.ts';
+import { isServiceBootstrap } from './service-fixture.ts';
 const scope={accountId:'guest',generation:1,mediaSessionId:'live-search',requestId:'r1'};
 const row=(i=0)=>({type:'live_room',roomid:100+i,title:'<em class="keyword">音乐</em>直播',uname:'合成主播',cate_name:'音乐',tags:'轻松,流行',online:12345,live_status:1,uid:321,short_id:1,cover:'https://outside.invalid/',url:'https://outside.invalid/',live_time:'ignored',attentions:123});
 const body=(rows:unknown[]=Array.from({length:4},(_,i)=>row(i)),patch={})=>JSON.stringify({code:0,data:{page:1,pagesize:4,numPages:2,numResults:8,result:rows,...patch}});
@@ -31,6 +32,6 @@ test('Live normalized IPC rejects extra payloads, duplicate rooms, cross-operati
 });
 test('Live real parent adapter dispatches only fixed room-search operation and confirms Worker closure',async()=>{
  const original=globalThis.Worker;const requests:LiveSearchRequest[]=[];
- class Fake{onmessage:((e:{data:unknown})=>void)|undefined;onerror:(()=>void)|undefined;constructor(file:string){assert.equal(file,'search-worker.js');}postMessage(q:LiveSearchRequest){requests.push(q);queueMicrotask(()=>this.onmessage?.({data:{...result(),scope:q.scope}}));}terminate(){}}
+ class Fake{onmessage:((e:{data:unknown})=>void)|undefined;onerror:(()=>void)|undefined;constructor(file:string){assert.equal(file,'search-worker.js');}postMessage(q:LiveSearchRequest){if(isServiceBootstrap(q))return;requests.push(q);queueMicrotask(()=>this.onmessage?.({data:{...result(),scope:q.scope}}));}terminate(){}}
  globalThis.Worker=Fake as unknown as typeof Worker;try{const worker=new LiveSearchWorker();assert.equal((await worker.run({version:1,scope,operation:'public-live-search',keyword:'音乐',page:1},new AbortController().signal)).items.length,4);assert.equal(requests[0]!.operation,'public-live-search');await worker.dispose();}finally{globalThis.Worker=original;}
 });

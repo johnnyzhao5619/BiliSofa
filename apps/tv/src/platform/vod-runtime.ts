@@ -115,7 +115,7 @@ export class VodRuntime {
         this.account = undefined;
       } catch { this.account = undefined; this.fault(); }
     }
-    return bounded(this.ready.promise, this.readMs).catch(error => { this.fault(); throw error; });
+    return bounded(this.ready.promise, this.readMs);
   }
   private async publicRead<T>(kind:'read'|'season', query:object|undefined, parse:(value:unknown)=>T, signal:AbortSignal):Promise<T> {
     if (this.pending || this.active || signal.aborted || this.closing) throw new DomainError('cancelled');
@@ -131,7 +131,8 @@ export class VodRuntime {
       if (signal.aborted || this.closing || this.poisoned) throw new DomainError(this.poisoned ? 'unknown' : 'cancelled');
       return result;
     } catch (error) {
-      if (error instanceof DomainError && error.code === 'timeout') { this.fault(); void this.close().catch(() => {}); }
+      // A slow read ends this access; only a missing close confirmation makes it unknown.
+      if (error instanceof DomainError && error.code === 'timeout') void this.close().catch(() => {});
       throw error;
     } finally { signal.removeEventListener('abort', abort); if (this.pending === pending) this.pending = undefined; }
   }
@@ -153,7 +154,7 @@ export class VodRuntime {
     if (this.poisoned || this.closing || this.active || this.pending || !this.catalog || choice.catalogId !== this.catalog.catalog.id ||
         !this.catalog.catalog.videos.some(v => v.key === choice.videoKey) || !this.catalog.catalog.audios.some(a => a.key === choice.audioKey)) throw new DomainError(this.poisoned ? 'unknown' : 'invalid');
     const lease = vodNonce(this.makeNonce()), done = deferred<void>();
-    let bridge: VodWorkerPort | undefined, started = false, stopping = false, ready = false, closed = false, unknown = false, closing: Promise<void> | undefined;
+    let bridge: VodWorkerPort | undefined, started = false, stopping = false, ready = false, closed = false, unknown = false, late = false, closing: Promise<void> | undefined;
     let startTimer: ReturnType<typeof setTimeout> | undefined;
     const fault = () => { unknown = true; done.reject(new DomainError('unknown')); this.fault(); };
     const stop = () => {
@@ -197,8 +198,9 @@ export class VodRuntime {
           const channel = this.createChannel();
           this.source!.postMessage({ version: 1, owner: this.owner, request: ++this.request, kind: 'attach', lease, choice, ...({ avoid: avoidMask() }) }, [channel.port1]);
           bridge.postMessage({ version: 1, owner: this.owner, lease, kind: 'init' }, [channel.port2]);
-          startTimer = setTimeout(() => { if (!ready && !closed) fault(); }, this.readMs);
+          startTimer = setTimeout(() => { if (!ready && !closed && !stopping) { late = true; abort(); } }, this.readMs);
           await done.promise;
+          if (late && !signal.aborted) throw new DomainError('timeout');
           if (!stopping && !signal.aborted) throw new DomainError('network');
         } catch (error) {
           if (!closed) fault(); throw error;

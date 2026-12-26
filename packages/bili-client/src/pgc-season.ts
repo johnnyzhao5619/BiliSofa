@@ -93,10 +93,11 @@ export function pgcVodDetail(season: PrivatePgcSeason, episode: PrivatePgcEpisod
   return { summary: { title: season.summary.title, owner: '番剧 / 影视', parts: [{ ...episode.item }], collection: { title: season.summary.title, entries } },
     parts: [{ cid: episode.cid, item: { ...episode.item } }], guestAllowed: season.summary.episodes.find(e => e.key === episode.key)?.restriction === 'none', ...(episode.aid ? { aid: episode.aid } : {}) };
 }
-export function parsePgcPlaybackBody(raw: string, episode: PrivatePgcEpisode, id: string, now = Date.now()): PrivateVodCatalog {
+export function parsePgcPlaybackBody(raw: string, episode: Pick<PrivatePgcEpisode, 'cid' | 'item' | 'allowed'>, id: string, now = Date.now()): PrivateVodCatalog {
   if (!episode.allowed) throw new DomainError('permission');
   const d = envelope(raw);
-  if (d.is_preview !== 0 || d.is_drm !== false && d.is_drm !== 0 || d.drm_tech_type || d.type !== 'DASH') throw new DomainError('unsupported');
+  // A denied answer also carries a preview stream; name the permission first (R25).
   if (d.code !== undefined && d.code !== 0 || d.error_code !== undefined && d.error_code !== 0) throw new DomainError('permission');
+  if (d.is_preview !== 0 || d.is_drm !== false && d.is_drm !== 0 || d.drm_tech_type || d.type !== 'DASH') throw new DomainError('unsupported');
   return parseVodPlayback(JSON.stringify({ code: 0, data: d }), { cid: episode.cid, item: episode.item }, id, now);
 }

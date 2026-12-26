@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { serviceNative } from './service-fixture.ts';
 /** ADR-108 P0b: the account kernel Worker's session rules, run against a fake of the native exports. */
 const hex = (c: string) => c.repeat(32);
 const accountA = { schema: 1 as const, id: 'bili_123', uid: '123', name: '甲', expiresAt: Date.now() + 86400000, cookieLines: '.bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\tsynthetic-a\n.bilibili.com\tTRUE\t/\tTRUE\t0\tbili_jct\tsynthetic-a\n' };
@@ -24,7 +25,7 @@ test('ADR-108 account kernel Worker: nav once per session, again after ten minut
     const m = g.Module as Record<string, (...args: unknown[]) => unknown>;
     const print = (line: string) => (m.print as (l: string) => void)(line);
     Object.assign(m, {
-      HEAPU8: heap,
+      HEAPU8: heap, ...serviceNative(1 << 19),
       callMain() { if (!live) { live = true; log.push('open'); print('AUTH:ready'); } },
       _auth_input_ptr: () => 0, _auth_input_capacity: () => 4096, _auth_body_ptr: () => 8192, _auth_body_length: () => bodyLength,
       _auth_http_status: () => 200, _auth_curl_status: () => 0, _auth_response_clear() { bodyLength = 0; },

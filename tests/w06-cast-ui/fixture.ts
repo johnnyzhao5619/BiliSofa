@@ -29,7 +29,7 @@ export async function setup(page:Page,variant='normal',decoder='normal',initialO
  },{decoder,initialOffset});
  await page.route('**/native/probe.js',r=>r.fulfill({contentType:'text/javascript',body:readFileSync('tests/media-ui/native-fixture.js','utf8').replace('__VARIANT__','normal')}));
  await routeKernelAdapter(page);
- await page.goto('/');if(await page.locator('[data-focus-id=nav-cast]').count())await page.locator('[data-focus-id=nav-cast]').click();await page.locator('[data-focus-id=cast-entry]').click();
+ await page.goto('/');await page.locator('[data-focus-id=nav-cast],[data-focus-id=cast-entry]').first().waitFor();if(await page.locator('[data-focus-id=nav-cast]').count())await page.locator('[data-focus-id=nav-cast]').click();await page.locator('[data-focus-id=cast-entry]').click();
  return {replies,queue,errors};
 }
 export const state=(page:Page)=>page.evaluate(()=>(globalThis as unknown as{castAppFixture:{snapshot():{state:string;time:number;opened:number;played:number;closed:number;urls:string[];calls:string[]}}}).castAppFixture.snapshot());

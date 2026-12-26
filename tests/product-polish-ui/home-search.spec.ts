@@ -15,13 +15,14 @@ async function holdKernel(page:Page){
   window.Worker=class extends Native{constructor(url:string|URL,options?:WorkerOptions){super(url,options);if(/public-kernel-worker/.test(String(url)))lanes.add(this);}} as typeof Worker;
   Native.prototype.postMessage=function(this:Worker,...args:unknown[]){if(!open&&lanes.has(this)){held.push([this,args]);return;}return post.apply(this,args as [unknown]);};});
 }
-test('ADR-116 a snapshot shows at once without skeletons, then the fresh row replaces it in place and keeps the focus',async({page})=>{
+test('ADR-116 a snapshot shows at once without skeletons, then the fresh row replaces it once the focus leaves it (R16)',async({page})=>{
  await seed(page,{popular:6});await holdKernel(page);const errors=await setup(page,false);
  const first=page.locator('.tv-shelf').first();await expect(page.locator(`[data-focus-id=shelf-popular-${card(0).bvid}]`)).toBeFocused();
  await expect(first.locator('.tv-card-skeleton')).toHaveCount(0);await expect(first.locator('.tv-card')).toHaveCount(6);
  await page.evaluate(()=>(window as unknown as {releaseLanes():void}).releaseLanes());
- await expect(page.locator(`[data-focus-id=shelf-popular-${card(0).bvid}]`)).toHaveCount(0);
- await expect(first.locator('.tv-card').first()).toBeFocused();await expect(first.locator('.tv-card').first()).not.toContainText('上次的视频');
+ await expect.poll(()=>page.evaluate(()=>localStorage.getItem('bilisofa.home-snapshot.v1')??'')).not.toContain('上次的视频');
+ await expect(page.locator(`[data-focus-id=shelf-popular-${card(0).bvid}]`)).toBeFocused();await page.keyboard.press('ArrowDown');
+ await expect(page.locator(`[data-focus-id=shelf-popular-${card(0).bvid}]`)).toHaveCount(0);await expect(first.locator('.tv-card').first()).not.toContainText('上次的视频');
  const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('bilisofa.home-snapshot.v1')??'{}'));
  expect(saved.shelves.popular.cards.length).toBeGreaterThan(0);expect(JSON.stringify(saved)).not.toContain('上次的视频');expect(errors).toEqual([]);
 });
@@ -56,7 +57,7 @@ test('ADR-116 a row still loading is passed over: Up from 分区 reaches 热门,
  // Hold only the ranking read, so 排行榜 stays on its skeletons.
  await page.addInitScript(()=>{const Native=window.Worker,post=Native.prototype.postMessage,lanes=new WeakSet<Worker>();
   window.Worker=class extends Native{constructor(url:string|URL,options?:WorkerOptions){super(url,options);if(/public-kernel-worker/.test(String(url)))lanes.add(this);}} as typeof Worker;
-  Native.prototype.postMessage=function(this:Worker,...args:unknown[]){if(lanes.has(this)&&/ranking/.test(JSON.stringify(args[0]??'')))return;return post.apply(this,args as [unknown]);};});
+  Native.prototype.postMessage=function(this:Worker,...args:unknown[]){if(lanes.has(this)&&(args[0] as {kind?:string}|undefined)?.kind!=='service-bootstrap'&&/ranking/.test(JSON.stringify(args[0]??'')))return;return post.apply(this,args as [unknown]);};});
  const errors=await setup(page,false);const popular=page.locator('[data-focus-id^=shelf-popular-]').first();await expect(popular).toBeFocused();
  const ranking=page.locator('.tv-shelf').nth(1); // a loading row has no 查看更多 yet
  await expect(ranking.locator('h2')).toHaveText('排行榜');await expect(ranking.locator('.tv-card-skeleton')).toHaveCount(5);await expect(ranking.locator('button')).toHaveCount(0);

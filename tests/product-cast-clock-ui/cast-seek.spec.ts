@@ -1,8 +1,9 @@
 import {test,expect} from '@playwright/test';
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {setup,state,playing,send,hidden} from '../w06-cast-ui/fixture.ts';
 const seek=(seconds:number)=>'<Unit>REL_TIME</Unit><Target>00:'+String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0')+'</Target>';
 test('captured 0.41 path reproduces the missed 4s target when successful PREBUFFER restarts at zero',async({page})=>{
+ test.skip(!existsSync('dist/product-cast-start-app/app.js'),'needs the frozen historical build, which is kept outside Git');
  await page.route('**/app.js',r=>r.fulfill({contentType:'text/javascript',body:readFileSync('dist/product-cast-start-app/app.js','utf8')}));const f=await setup(page,'normal','ignored-start-offset',0);await playing(page);await expect.poll(async()=>(await state(page)).time).toBeGreaterThanOrEqual(1500);expect((await send(f.queue,f.replies,'Seek',seek(4))).status).toBe(200);await expect.poll(async()=>(await state(page)).opened).toBe(2);await playing(page);expect((await state(page)).time).toBeLessThan(1500);expect((await state(page)).calls).toContain('prebuffer');await hidden(page,true);expect(f.errors).toEqual([]);
 });
 test('F20 exact observed 4s initial seek reaches real target with one open/play and no PREBUFFER; manual 30s and zero remain usable',async({page})=>{

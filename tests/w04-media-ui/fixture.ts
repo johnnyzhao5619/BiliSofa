@@ -2,18 +2,17 @@ import {expect,type Page}from'@playwright/test';
 import {readFileSync}from'node:fs';
 import {routeKernelAdapter} from '../ui-kernel/kernel-adapter.ts';
 const legacy=readFileSync('tests/media-ui/native-fixture.js','utf8').replace('__VARIANT__','normal');
-const rawApi=readFileSync('tests/w04-media-ui/vod-api-fixture.js','utf8'),api=rawApi.replace('__PGC__','0'),bridge=readFileSync('tests/w04-media-ui/vod-bridge-fixture.js','utf8');
+const rawApi=readFileSync('tests/w04-media-ui/vod-api-fixture.js','utf8'),api=rawApi.replace('__PGC__','1'),bridge=readFileSync('tests/w04-media-ui/vod-bridge-fixture.js','utf8');
 const search=readFileSync('tests/search-ui/native-fixture.js','utf8').replace('__VARIANT__','normal');
 export async function setup(page: Page, start = true, device: 'package'|'denied'|'other-model'|'no-player' = 'package', trackFallback=false, tickCadenceMs=100) {
   const errors: string[] = []; page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/native/manifest.json',route=>route.fulfill({contentType:'application/json',body:'{}'}));
   await page.route('**/native/probe.js',route=>route.fulfill({contentType:'text/javascript',body:legacy}));
-  await page.route('**/vod-api/probe.js',route=>route.fulfill({contentType:'text/javascript',body:api.replace('__FALLBACK__',trackFallback?'on':'off')}));
+  await page.route('**/pgc-read/probe.js',route=>route.fulfill({contentType:'text/javascript',body:api.replace('__FALLBACK__',trackFallback?'on':'off')}));
   await page.route('**/vod/probe.js',route=>route.fulfill({contentType:'text/javascript',body:bridge}));
-  await page.route('**/pgc-read/probe.js',route=>route.fulfill({contentType:'text/javascript',body:rawApi.replace('__PGC__','1')}));
   await page.route('**/search/manifest.json',route=>route.fulfill({contentType:'application/json',body:'{}'}));
   await page.route('**/search/probe.js',route=>route.fulfill({contentType:'text/javascript',body:search}));
-  const productInfoDeclared=/<tizen:privilege\s+name="http:\/\/developer\.samsung\.com\/privilege\/productinfo"\s*\/>/.test(readFileSync((process.env.BILISOFA_TEST_ROOT??'dist/bilisofa-app')+'/config.xml','utf8'));
+  const productInfoDeclared=/<tizen:privilege\s+name="http:\/\/developer\.samsung\.com\/privilege\/productinfo"\s*\/>/.test(readFileSync((process.env.BILISOFA_TEST_ROOT??'dist/bilisofa-configured-app')+'/config.xml','utf8'));
   // 0.50.0 (ADR-099): suites start as a guest who already dismissed the first-run welcome; chooser specs clear this.
   await page.addInitScript(()=>{try{if(localStorage.getItem('bilisofa.launch-guest.v1')===null&&!sessionStorage.getItem('fixture.welcome'))localStorage.setItem('bilisofa.launch-guest.v1','1');}catch{}});
   await page.addInitScript(({productInfoDeclared,device,tickCadenceMs})=>{

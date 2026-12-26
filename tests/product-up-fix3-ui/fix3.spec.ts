@@ -46,7 +46,7 @@ test('ADR-106 a guest category read obtains the visitor identity once, keeps it 
 });
 test('ADR-106 UP uploads carry the same identity; without it the gate answers HTTP 412',async({page})=>{
  const errors=await mediaSetup(page,false);await routes(page,'visitor-required');
- await page.route('**/vod-api/probe.js',r=>r.fulfill({contentType:'text/javascript',body:api}));
+ await page.route('**/pgc-read/probe.js',r=>r.fulfill({contentType:'text/javascript',body:api}));
  const card=page.locator('[data-focus-id^=shelf-popular-]').first();await expect(card).toBeVisible();await openDetail(page,card);await page.locator('[data-focus-id=detail-up]').click();
  const up=page.locator('#overlays section.tv-up-page');await expect(up.locator('.tv-status')).toHaveText('第 1 页 · 共 45 个投稿');await expect(up.locator('.tv-up-grid button')).toHaveCount(30);
  expect(await saved(page)).not.toBeNull();expect(errors).toEqual([]);

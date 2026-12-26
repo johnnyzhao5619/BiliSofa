@@ -1,5 +1,6 @@
 import { videoCard, type VideoCardServices } from './card-actions.ts';
 import {ContinuousGrid} from '../ui/continuous-grid.ts';
+import {keepPlace} from '../ui/keep-place.ts';
 import {productContinuing,continueDetails} from './product-continuing.ts';
 import { DomainError, type PopularCard } from '../../../../packages/contracts/src/index.ts';
 import { ContentApiError, PopularReadError, type ContentQuery } from '../../../../packages/contracts/src/content.ts';
@@ -184,7 +185,8 @@ export function productHome(owner: ResourceOwner, shell: TvShell, services: Home
     // ADR-114: a card focused for 0.3 s lends its loaded cover to the page backdrop; anything else fades it out.
     const ambience=backdrop(node,owner.signal),lend=(event:FocusEvent)=>{const card=(event.target as HTMLElement).closest?.('.tv-card');ambience.show(card?.querySelector('img')?.getAttribute('src')??undefined,300);};
     node.addEventListener('focusin',lend);owner.add('home-backdrop',()=>node.removeEventListener('focusin',lend));
-    const returned=(event:FocusEvent)=>{if(!continuing||continuing.node.contains(event.target as Node))return;continuing.refresh();wireTools();};node.addEventListener('focusin',returned);owner.add('home-continuing-focus',()=>node.removeEventListener('focusin',returned));
+    // R16: 继续观看 is read once per visit (from the rail, a panel or playback), not on every move; the focused card stays put.
+    let due=true;const returned=(event:FocusEvent)=>{if(!node.contains(event.relatedTarget as Node|null))due=true;if(!due||!continuing||continuing.node.contains(event.target as Node))return;due=false;keepPlace(()=>{continuing.refresh();wireTools();});};node.addEventListener('focusin',returned);owner.add('home-continuing-focus',()=>node.removeEventListener('focusin',returned));
     wireTools();
     if (gridMode) void read(false);
     return node;

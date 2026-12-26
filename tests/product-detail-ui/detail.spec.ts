@@ -9,7 +9,7 @@ async function detailSetup(page:Page){
  const errors=await setup(page,false);
  const api=readFileSync('tests/w04-media-ui/vod-api-fixture.js','utf8').replace("owner:{name:'合成UP'},rights","owner:{name:'合成UP',face:'https://i1.hdslb.com/bfs/face/synthetic.png'},desc:"+JSON.stringify(description)+",pubdate:1761220800,stat:{view:123456,like:789,danmaku:12},rights").replace('__PGC__','0').replace('__FALLBACK__','off');
  if(!api.includes('pubdate:1761220800'))throw new Error('fixture anchor moved');
- await page.route('**/vod-api/probe.js',route=>route.fulfill({contentType:'text/javascript',body:api}));
+ await page.route('**/pgc-read/probe.js',route=>route.fulfill({contentType:'text/javascript',body:api}));
  await page.route('https://i1.hdslb.com/**',route=>route.fulfill({contentType:'image/png',body:png,headers:{'Access-Control-Allow-Origin':'*'}}));
  await page.reload();return errors;
 }

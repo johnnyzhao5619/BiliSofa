@@ -16,7 +16,7 @@ import { limitedFrom, limitedText } from '../platform/public-lists.ts';
 interface HomeSource { kind: 'popular' | 'ranking' | 'category' | 'recommend' | 'search'; page: number; categoryId?: CategoryId; }
 interface HomeServices { account?: string; recommend?(page: number, signal: AbortSignal, refresh: boolean): Promise<{ items: PopularCard[] }>; signedRanking?(signal: AbortSignal): Promise<PopularCard[]>; }
 interface Shelf { key: SnapshotShelf; label: string; source: HomeSource; pages: number; node: HTMLElement; row: HTMLElement; status: HTMLElement; more: HTMLButtonElement; retry: HTMLButtonElement;
-  state: 'idle' | 'loading' | 'ready' | 'failed'; items: PopularCard[]; shown: number; nextPage: number; extending: boolean; }
+  state: 'idle' | 'loading' | 'ready' | 'failed'; items: PopularCard[]; waiting?: PopularCard[] | undefined; shown: number; nextPage: number; extending: boolean; }
 const ROW = 12, REUSE_MS = 300000, POPULAR_PAGES = 3;
 /** ADR-116: what this run last read per row, so returning home within five minutes reads nothing. */
 const recent = new Map<string, { at: number; items: PopularCard[] }>();
@@ -24,7 +24,8 @@ const recent = new Map<string, { at: number; items: PopularCard[] }>();
  * one as soon as the row above has settled (focus reaching a row only starts it earlier). A failed
  * row keeps its own retry; no automatic retries, so rate-limited sources (API -352/HTTP 412) are not hammered.
  * ADR-116: a row first shows the last snapshot (no older than a day) and is replaced in place when its read
- * lands, keeping the focused card; a failed refresh keeps the snapshot and says so. */
+ * lands; a failed refresh keeps the snapshot and says so. R16: the row the viewer is in keeps its cards until
+ * the focus leaves it, and every row state has the same height, so nothing moves under the remote. */
 export function homeShelves(owner: ResourceOwner, services: HomeServices, changed: () => void, actions: (card: PopularCard) => { choose(): void; hold: HoldHandlers }, openGrid: (source: HomeSource, from: string) => void, top: () => string | undefined, snapshots: HomeSnapshots = homeSnapshots()): { node: HTMLElement; first(): string | undefined; firstRowIds(): string[]; opening(): string | undefined } {
   const node = document.createElement('div'); node.className = 'tv-shelves';
   const runtime = new PublicContentRuntime(services.signedRanking ? { ranking: services.signedRanking } : {}), art = new CoverArt(), controller = new AbortController();
@@ -44,7 +45,7 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
     const more = productButton(`shelf-more-${spec.key}`, '查看更多', () => { if (!owner.signal.aborted) openGrid({ ...spec.source }, more.dataset.focusId!); });
     more.className = 'tv-shelf-more';
     const retry = productButton(`shelf-retry-${spec.key}`, '重试', () => { void load(shelf); }); retry.hidden = true;
-    row.append(...skeletons()); section.append(heading, row, status);
+    row.append(...skeletons()); section.append(heading, status, row);
     const shelf: Shelf = { ...spec, node: section, row, status, more, retry, state: 'idle', items: [], shown: 0, nextPage: spec.pages + 1, extending: false };
     return shelf;
   });
@@ -55,6 +56,8 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
   categoryRow.append(categoryHeading, categoryButtons);
   node.append(...shelves.map(s => s.node), categoryRow);
   let queue = Promise.resolve(), mounted = false;
+  /** The row holding the focus; a panel opened from one of its cards does not end that. */
+  let held: Shelf | undefined;
   // The page wires itself once this returns; snapshot rows drawn while mounting must not call back into it first.
   const notify = () => { if (mounted) changed(); };
   /** Row stops in order: cards, then retry (failed rows) and “查看更多”. */
@@ -74,19 +77,21 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
   }
   const unique = (items: readonly PopularCard[]) => { const seen = new Set<string>(); return items.filter(card => !seen.has(card.bvid) && seen.add(card.bvid)); };
   const button = (shelf: Shelf, card: PopularCard) => { const a = actions(card); return contentCard(card, `shelf-${shelf.key}-${card.bvid}`, art, owner.signal, () => a.choose(), a.hold); };
-  /** Shows the first `count` items. Replacing a row the viewer is in keeps the same card focused (or the same place). */
+  /** Shows the first `count` items, or keeps them waiting while the viewer is on this row's cards. */
   function show(shelf: Shelf, items: PopularCard[], count: number): void {
     const before = cards(shelf).filter(b => b !== shelf.more && b !== shelf.retry).map(b => b.dataset.focusId);
     const wanted = items.slice(0, count).map(card => `shelf-${shelf.key}-${card.bvid}`);
+    const same = before.length === wanted.length && before.every((id, i) => id === wanted[i]);
+    shelf.waiting = !same && before.length && held === shelf ? items : undefined;
+    if (shelf.waiting) return;
     shelf.items = items; shelf.shown = Math.min(count, items.length);
     shelf.node.classList.remove('tv-shelf-loading', 'tv-shelf-failed');
-    if (before.length === wanted.length && before.every((id, i) => id === wanted[i]) && shelf.row.contains(shelf.more)) return; // same cards: no repaint
-    const active = document.activeElement as HTMLElement | null, inRow = !!active && shelf.row.contains(active);
-    const was = inRow ? active!.dataset.focusId : undefined, index = inRow ? cards(shelf).indexOf(active as HTMLButtonElement) : -1, scroll = shelf.row.scrollLeft;
+    if (same && shelf.row.contains(shelf.more)) return; // same cards: no repaint
+    const inRow = shelf.row.contains(document.activeElement); // on 重试 or 查看更多 of a row without cards
     const buttons = items.slice(0, shelf.shown).map(card => button(shelf, card));
     shelf.row.replaceChildren(...buttons, shelf.more);
     wire(); notify();
-    if (inRow) { const list = cards(shelf); (list.find(b => b.dataset.focusId === was) ?? list[Math.min(index, list.length - 1)])?.focus({ preventScroll: true }); shelf.row.scrollLeft = scroll; }
+    if (inRow) cards(shelf)[0]?.focus();
   }
   async function read(shelf: Shelf): Promise<PopularCard[]> {
     const signal = controller.signal;
@@ -103,10 +108,10 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
     if (shelf.state === 'loading' || shelf.state === 'ready') return queue;
     const memo = recent.get(memoKey(shelf));
     if (memo && Date.now() - memo.at < REUSE_MS) { show(shelf, memo.items, ROW); shelf.state = 'ready'; shelf.status.textContent = memo.items.length ? '' : '暂时没有内容'; focusFirst(shelf); after(shelf); return queue; }
-    shelf.state = 'loading'; shelf.retry.hidden = true;
+    shelf.state = 'loading';
     const stale = shelf.items.length > 0;
     if (!stale) shelf.status.textContent = '正在加载';
-    // A retry keeps the one-line failed layout until cards arrive, so the row does not jump while it reloads.
+    // A retry keeps its button (and so the focus) until cards arrive.
     shelf.node.classList.toggle('tv-shelf-loading', !!shelf.row.querySelector('.tv-card-skeleton'));
     queue = queue.then(async () => {
       if (owner.signal.aborted) return;
@@ -122,10 +127,11 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
         shelf.status.title = limited ? 'limited' : error instanceof DomainError ? error.code : 'invalid';
         // ADR-116: a failed refresh keeps the last snapshot on screen and says it is the last one.
         if (stale && shelf.row.querySelector('.tv-card')) { shelf.state = 'ready'; shelf.status.textContent = '显示的是上次的内容'; return; }
-        // ADR-114: a failed row is one line: the reason, then 重试 and 查看更多 as ordinary buttons.
+        // A failed row keeps the height of its cards (R16): the reason beside the heading, 重试 and 查看更多 in the row.
         // ADR-117: a risk-control refusal says so and how long the pause lasts; 重试 in the pause sends nothing.
         shelf.state = 'failed'; shelf.node.classList.remove('tv-shelf-loading'); shelf.node.classList.add('tv-shelf-failed'); shelf.status.textContent = limited ? limitedText(limited) : contentLoadFailureText(false);
-        shelf.row.replaceChildren(shelf.retry, shelf.more); shelf.retry.hidden = false; wire();
+        if (!shelf.row.contains(shelf.retry)) shelf.row.replaceChildren(shelf.retry, shelf.more); // a failed 重试 keeps the focus on it
+        shelf.retry.hidden = false; wire();
       } finally { after(shelf); }
     });
     return queue;
@@ -143,7 +149,7 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
   }
   /** ADR-116: reaching a row's last card shows the next twelve already read, or (热门 only) reads one more page. */
   async function extend(shelf: Shelf): Promise<void> {
-    if (shelf.extending || shelf.state !== 'ready' || shelf.key === 'recommend') return;
+    if (shelf.extending || shelf.waiting || shelf.state !== 'ready' || shelf.key === 'recommend') return;
     if (shelf.shown < shelf.items.length) { appendTo(shelf, shelf.items.slice(shelf.shown, shelf.shown + ROW)); return; }
     if (shelf.key !== 'popular' || shelf.nextPage > POPULAR_PAGES) return;
     shelf.extending = true;
@@ -168,10 +174,19 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
   // Focus entering a row starts the next one early (it would start anyway once the row above settles). The last card asks for more.
   const ahead = (event: FocusEvent) => {
     const target = event.target as HTMLElement, index = shelves.findIndex(s => s.node.contains(target)), shelf = shelves[index], next = shelves[index + 1];
+    held = shelf;
     if (index >= 0 && next?.state === 'idle') void load(next);
     if (shelf && target.classList.contains('tv-card') && target.nextElementSibling === shelf.more) void extend(shelf);
   };
-  node.addEventListener('focusin', ahead); owner.add('home-shelves-focus', () => node.removeEventListener('focusin', ahead));
+  // Moving on inside the page shows what the row read meanwhile. A panel (no relatedTarget) or the rail returns to the same card.
+  const leave = (event: FocusEvent) => {
+    const to = event.relatedTarget as HTMLElement | null, shelf = held;
+    if (!shelf || !to || shelf.node.contains(to) || to.closest('#overlays,.tv-rail')) return;
+    held = undefined;
+    if (shelf.waiting) { shelf.row.scrollLeft = 0; show(shelf, shelf.waiting, ROW); }
+  };
+  node.addEventListener('focusin', ahead); node.addEventListener('focusout', leave);
+  owner.add('home-shelves-focus', () => { node.removeEventListener('focusin', ahead); node.removeEventListener('focusout', leave); });
   // ADR-116: every row with a snapshot shows it at once; the reads then run in row order (ADR-117).
   for (const shelf of shelves) { const snap = snapshots.read(shelf.key, account(shelf)); if (snap) show(shelf, snap.cards, ROW); }
   wire();
