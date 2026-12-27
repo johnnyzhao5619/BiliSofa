@@ -126,3 +126,10 @@ test('ADR-124 what was converted once is not converted again after a jump or a s
   const jump = new SoundPool([port(), port(), port()]); for (let at = 100; at < 140; at++) await jump.convert(track, [frames[at]!]);
   const through: Uint8Array[] = []; for (const f of frames.slice(0, 180)) through.push(...await jump.convert(track, [f])); const c = planes(through); worst = 0; for (let i = 3072; i < c.length; i++) worst = Math.max(worst, Math.abs(a[i]! - c[i]!)); assert.ok(worst < 0.003, `after a jump ${worst}`);
 });
+test('ADR-124 only the original DTS core reaches the decoder: later extensions are cut off and switched off', () => {
+  const seen: Uint8Array[] = [], spy = { ...dts, get HEAPU8() { return dts.HEAPU8; }, _configure_decode_packet: (d: number, size: number) => { const at = dts._configure_decode_packet(d, size); spyAt = [at, size]; return at; }, _decode_packet: (d: number, pts: bigint) => { seen.push(dts.HEAPU8.slice(spyAt[0], spyAt[0]! + spyAt[1]!)); return dts._decode_packet(d, pts); } } as DtsModule; let spyAt: number[] = [0, 0];
+  // As in a DTS-HD file: the core says that it carries an extension, and a lossless part (64 58 20 25) follows it.
+  const frames = surround.slice(0, 9).map((core, index) => { const bytes = new Uint8Array(core.length + 64); bytes.set(core); bytes[10]! |= 0x10; bytes.set([0x64, 0x58, 0x20, 0x25], core.length); return { index, bytes }; });
+  assert.equal(new DtsSound(spy, ac3, 6, 448).convert(frames).length, 3); assert.equal(seen.length, 9);
+  seen.forEach((bytes, i) => { assert.equal(bytes.length, surround[i]!.length); assert.equal(bytes[10]! & 0x10, 0); assert.equal(Buffer.from(bytes).includes(Buffer.from([0x64, 0x58, 0x20, 0x25])), false); });
+});

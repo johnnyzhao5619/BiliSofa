@@ -60,7 +60,9 @@ ADR-123的本机转发已经逐段经手文件。转发MKV时：把每3个DTS帧
 - 两条DTS音轨的片子快进较慢。
 - 1509 kbit/s的DTS可换成5.1声道448 kbit/s AC3；768 kbit/s的只有约224 kbit/s的空间，将输出双声道。DTS-HD只取其中的核心声音，不是无损。
 - 第一步只支持网络共享里的MKV；媒体服务（DLNA）要先改为经本机转发；M2TS、MP4与TrueHD不在内。44.1/96 kHz核心、非512采样的帧、压缩或去头存放的DTS音轨也不转换，照旧提示。
-- DTS与杜比的专利状态未核实；FFmpeg许可与公开发布前的合规须单独确认。
+- 专利（2026-12-27查Google Patents，不是法律结论）：1990年代的DTS核心编码看来对应[US5956674](https://patents.google.com/patent/US5956674A/en)、[US5974380](https://patents.google.com/patent/US5974380A/en)、[US5978762](https://patents.google.com/patent/US5978762A/en)、[US6487535](https://patents.google.com/patent/US6487535B1/en)，页面显示2016-05-02到期。后来的无损与扩展另有专利，例如[US8374858](https://patents.google.com/patent/US8374858B2/en)显示2030年才到期。维基百科称[AC-3](https://en.wikipedia.org/wiki/Dolby_Digital)的专利于2017年3月到期。没有查其他国家的同族专利，也没有逐条读权利要求。
+- 因此只使用核心：送进解码器的只有核心字节，并清除“带扩展”标记，有测试守着。开源组件是现成的完整FFmpeg DTS解码器，可能仍含用不到的扩展代码；上架前应改用只含核心的构建，或请律师确认。不使用DTS标志。
+- FFmpeg（LGPL）与mediabunny（MPL-2.0）的公开发布合规仍须单独确认。
 
 ## 完成条件
 
