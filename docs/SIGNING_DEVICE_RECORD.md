@@ -4,8 +4,8 @@
 
 | 工件 | 当前结论 |
 | --- | --- |
-| 0.70.2 总长未知时先显示位置、分区不再被首页读取取消（测试包） | **已签名，未安装**；未签名`91726b8f…f159`，签名`ebacdac7…85bf`（作者与分发证书与0.70.1相同，预检PASS）；比0.70.1只改`app.js`、`build.json`、`config.xml`；ADR-128；结果见[测试报告](TEST_REPORT.md) |
-| 0.70.1 重新打开时不再先显示0:00（测试包） | **已签名并升级安装/启动（平台确认，一次，不卸载、不清数据）**；未签名`f40077a0…a535`，签名`0a8aa65f…5933`（作者与分发证书与0.70.0相同，预检PASS）；比0.70.0只改`app.js`、`build.json`、`config.xml`；升级前后17个本机存储项一致；ADR-128；结果见[测试报告](TEST_REPORT.md) |
+| 0.70.2 总长未知时先显示位置、分区不再被首页读取取消（测试包） | **已签名并升级安装/启动（平台确认，一次，不卸载、不清数据）**；未签名`91726b8f…f159`，签名`ebacdac7…85bf`（作者与分发证书与0.70.1相同，预检PASS）；比0.70.1只改`app.js`、`build.json`、`config.xml`；升级前后17个本机存储项都在；ADR-128；结果见[测试报告](TEST_REPORT.md) |
+| 0.70.1 重新打开时不再先显示0:00（测试包） | **已签名并升级安装/启动（平台确认，一次，不卸载、不清数据）**；未签名`f40077a0…a535`，签名`0a8aa65f…5933`（作者与分发证书与0.70.0相同，预检PASS）；比0.70.0只改`app.js`、`build.json`、`config.xml`；升级前后17个本机存储项一致；ADR-128；单元836/836，合成UI 150通过、2跳过；电视上NAS与U盘播放中离开再回来不再显示0:00，从“继续观看”打开时约3秒仍显示0:00 / 0:00，已登录时首页加载中打开分区偶尔失败，均由0.70.2修正 |
 | 0.70.0 U盘视频、离开再回来接着放（测试包） | **已签名并升级安装/启动（平台确认，一次，不卸载、不清数据）**；未签名`5da4b1f4…62c6`，签名`99dd7eda…0fe7`（作者与分发证书与0.69.5相同，预检PASS）；比0.69.5改`app.js`、`build.json`、`config.xml`、`icon.png`、`nas-share-worker.js`，新增filesystem.read与externalstorage两项权限；升级前后17个本机存储项一致；ADR-128；结果见[测试报告](TEST_REPORT.md)；打包门禁通过，原生模块与0.69.5相同，多加一项写入权限会被拒绝；当时本机测试：单元/合同；836/836；其间“ADR-123 several reads travel together”失败过一次（7≠8，约2900次中1次）：模拟服务器只等3毫秒，漏数一个并行请求，读到的数据正确；已改为25毫秒，之后501次未再出现。合成UI；151项，四组并行：最后一轮149通过、2跳过、0失败；此前三轮各有1项偶发失败，查明两处测试本身的原因并修正；当时本机测试偶发失败的原因：“热门番剧”：测试替身停掉仍在加载的子Worker，其错误冒到应用，被当成整个读取内核故障；真实内核没有子Worker；修正后该项重复120次通过。“控制栏”：在焦点动画中途、时间走动时测量；修正后重复40次通过 |
 | 0.69.5 播放器控制栏与界面样式、字幕偏移（测试包） | **已签名并升级安装/启动（平台确认，一次，不卸载、不清数据）**；未签名`12888e66…3daa`，签名`73c7a42d…55f4`（作者与分发证书与0.69.4逐张相同，预检PASS）；比0.69.4改`app.js`、`style.css`、`build.json`、`config.xml`；升级前后17个本机存储项一致；检查用游客身份，未查找在线字幕，产生的记录已移除，NAS记录已原样恢复 |
 | 0.69.4 在线字幕、图形字幕宽度、弹幕起点（测试包） | **已签名并升级安装/启动（平台确认，一次，不卸载、不清数据）**；未签名`96af67f0…984b`，签名`990fafa6…0a21`（作者与分发证书与0.69.3逐张相同，预检PASS）；比0.69.3改`app.js`、`style.css`、`index.html`（CSP增加两个字幕主机）、`build.json`、`config.xml`；升级前后17个本机存储项一致；检查用公开片名与游客身份，产生的记录已移除，观看记录已原样恢复 |
@@ -60,6 +60,6 @@
 | 0.38.0冻结 | 倍速USER PASS；关注invalid/点赞-403/互动慢/跳动缺图未通过；[用户事实](design/evidence/2026-10-22-direct/USER_ACCEPTANCE.md) |
 | 0.37.0及以前冻结 | 原最小通过组与失败保持；不覆盖原工件或把旧UI通过扩展为新设备通过 |
 
-当前安装为0.70.1。各版本均未卸载或清数据，未执行代理账号POST。已签名包、源码快照、证书及原始日志均在仓库外保护目录；公共回执仅含hash与平台结果。单一产品构建（ADR-107）输出`dist/bilisofa-app`；原生打包目录：`vod/`←`build/vod-failover`，`vod-api/`、`pgc-read/`←各自的`-failover`目录（0.63.0起与0.58.0逐字节相同，ADR-115），`overlay-read/`←`build/overlay-read-subtitle`，`pgc-follow/`←`build/pgc-follow-status`，公共与账号只读内核←`build/public-kernel`、`build/account-read-kernel`（ADR-108），完整对照见[工具说明](../tools/README.md)。本机只保留当前与上一版未签名包。
+当前安装为0.70.2。各版本均未卸载或清数据，未执行代理账号POST。已签名包、源码快照、证书及原始日志均在仓库外保护目录；公共回执仅含hash与平台结果。单一产品构建（ADR-107）输出`dist/bilisofa-app`；原生打包目录：`vod/`←`build/vod-failover`，`vod-api/`、`pgc-read/`←各自的`-failover`目录（0.63.0起与0.58.0逐字节相同，ADR-115），`overlay-read/`←`build/overlay-read-subtitle`，`pgc-follow/`←`build/pgc-follow-status`，公共与账号只读内核←`build/public-kernel`、`build/account-read-kernel`（ADR-108），完整对照见[工具说明](../tools/README.md)。本机只保留当前与上一版未签名包。
 
 [当前验收](CURRENT_DEVICE_TEST.md) · [0.38.0原记录](https://github.com/johnnyzhao5619/BiliSofa/blob/a709767e0fd4b6eef741bd3193bafa6348ca0ff8/docs/archive/2026-10-22-direct-038/SIGNING_DEVICE_RECORD.md)

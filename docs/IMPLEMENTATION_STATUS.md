@@ -1,12 +1,12 @@
 # 当前实施状态
 
-更新：2026-12-27。完整v1.0.0仍未完成。已安装0.70.1（电视现为Tizen 10.0）。本页只记当前能力与未完成项；剩余工作与关闭条件见[收口台账](PRODUCT_CLOSURE.md)，阶段安排见[路线图](ROADMAP.md)，逐版本记录见[签名与部署记录](SIGNING_DEVICE_RECORD.md)，测试结果见[测试报告](TEST_REPORT.md)。
+更新：2026-12-27。完整v1.0.0仍未完成。已安装0.70.2（电视现为Tizen 10.0）。本页只记当前能力与未完成项；剩余工作与关闭条件见[收口台账](PRODUCT_CLOSURE.md)，阶段安排见[路线图](ROADMAP.md)，逐版本记录见[签名与部署记录](SIGNING_DEVICE_RECORD.md)，测试结果见[测试报告](TEST_REPORT.md)。
 
 ## 当前验收对象
 
 | 对象 | 当前事实 | 证据 |
 | --- | --- | --- |
-| 已安装0.70.1 | 签名`0a8aa65f…5933`，升级安装/启动platformSuccess，本机数据保留；含U盘视频、离开再回来接着放、暂停时续播与快进、同名字幕、按设备记录继续观看（[ADR-128](adr/128-usb-drives-and-return-after-interruption.md)，新增两项只读权限）、“我的 NAS”与随机播放（[ADR-121](adr/121-home-nas-and-random-play.md)）、0.5×–2×倍速与轨道名称（[ADR-122](adr/122-playback-rates-and-track-names.md)）、网络共享SMB（[ADR-123](adr/123-smb-shares.md)）、续播方式设置、共享MKV的DTS声音换成AC3（[ADR-124](adr/124-dts-sound.md)）、ASS与图形字幕（[ADR-125](adr/125-ass-and-picture-subtitles.md)）、在线查找字幕与字幕偏移（[ADR-126](adr/126-online-subtitles.md)）、统一的播放器控制栏与界面样式（[ADR-127](adr/127-player-bar-and-interface-consistency.md)）；用户在0.69.1上确认外接硬盘、DTS与变速正常，断网各项待测；原生模块与0.66.0逐字节相同 | [测试报告](TEST_REPORT.md) |
+| 已安装0.70.2 | 签名`ebacdac7…85bf`，升级安装/启动platformSuccess，本机数据保留；含U盘视频、离开再回来接着放、暂停时续播与快进、同名字幕、按设备记录继续观看（[ADR-128](adr/128-usb-drives-and-return-after-interruption.md)，新增两项只读权限）、“我的 NAS”与随机播放（[ADR-121](adr/121-home-nas-and-random-play.md)）、0.5×–2×倍速与轨道名称（[ADR-122](adr/122-playback-rates-and-track-names.md)）、网络共享SMB（[ADR-123](adr/123-smb-shares.md)）、续播方式设置、共享MKV的DTS声音换成AC3（[ADR-124](adr/124-dts-sound.md)）、ASS与图形字幕（[ADR-125](adr/125-ass-and-picture-subtitles.md)）、在线查找字幕与字幕偏移（[ADR-126](adr/126-online-subtitles.md)）、统一的播放器控制栏与界面样式（[ADR-127](adr/127-player-bar-and-interface-consistency.md)）；用户在0.69.1上确认外接硬盘、DTS与变速正常，断网各项待测；原生模块与0.66.0逐字节相同 | [测试报告](TEST_REPORT.md) |
 | 0.66.0预览版（公开下载） | 用户填写网站后启用包内服务配置（[ADR-119](adr/119-user-selected-local-service-configuration.md)）；静态检查、配置迁移校验与构建完成；未运行应用测试，未签名、未部署 | [发布说明](releases/0.66.0-service-configuration.md) |
 
 构建为单一产品构建，新版本只提升`foundation-config.xml`中的版本号；已签名包不覆盖。账号/本机数据与未确认写入记录保留、不重放。签名/部署按版本取得用户授权；Git只在用户要求时提交/推送。
