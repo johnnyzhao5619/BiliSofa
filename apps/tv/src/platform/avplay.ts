@@ -89,9 +89,9 @@ export class AvplayBackend implements PlayerBackend {
   }
   private pending = new Set<(reason: unknown) => void>();
   private timers = new Set<ReturnType<typeof setTimeout>>();
-  constructor(private readonly api: AvplayApi, private readonly saver: ScreenSaverApi, private readonly validateUrl: (url: string) => string, private readonly progressiveBuffering = false, private readonly prebufferSeeking = false, private readonly initialization?: PreparationInitialization) {}
+  constructor(private readonly api: AvplayApi, private readonly saver: ScreenSaverApi, private readonly validateUrl: (url: string) => string, private readonly progressiveBuffering = false, private readonly prebufferSeeking = false, private readonly initialization?: PreparationInitialization, private readonly ownFile = false) {}
   /** ADR-110: PREBUFFER_MODE gives a start position; the restart-seek path already relies on it. */
-  get startsAt(): boolean { return typeof this.api.setStreamingProperty === 'function'; }
+  get startsAt(): boolean { return !this.ownFile && typeof this.api.setStreamingProperty === 'function'; } // ADR-128: a file the TV opens itself fails with it, an ordinary seek works
   prepare(source: MediaSource, onTime: (timeMs: number) => void, onEnd: () => void, onError: () => void, startMs?: number): Promise<void> {
     // ADR-110: a resume opens at its position with PREBUFFER_MODE (the restart-seek path) when the SDK has the property.
     this.chosen.clear();

@@ -108,12 +108,13 @@ export class PlayerPresentation {
     if(this.owner.signal.aborted)return;
     // Called every 200 ms (P1-2b): attributes and text are written only when they change.
     this.seekable=seekable&&durationMs>0;setAttr(this.seek,'aria-disabled',String(!this.seekable));setText(this.badge,badge);
-    const duration=Math.max(0,durationMs),actual=Math.max(0,Math.min(duration,timeMs)),target=this.intent.target();
+    // A length not known yet does not hide the place: that is shown alone.
+    const duration=Math.max(0,durationMs),actual=Math.max(0,Math.min(duration,timeMs)),place=duration?actual:Math.max(0,timeMs),target=this.intent.target();
     if(this.progress.max!==(duration||1))this.progress.max=duration||1;if(this.progress.value!==actual){this.progress.value=actual;this.seek.style.setProperty('--played',100*actual/(duration||1)+'%');}setHidden(this.marker,target===undefined||!duration);if(target!==undefined){const left=Math.min(100,100*target/(duration||1))+'%';if(this.marker.style.left!==left)this.marker.style.left=left;}
     setAttr(this.seek,'aria-valuemin','0');setAttr(this.seek,'aria-valuemax',String(Math.floor(duration/1000)));setAttr(this.seek,'aria-valuenow',String(Math.floor((target??actual)/1000)));setAttr(this.seek,'aria-valuetext',`${target===undefined?'已播放':'预览'}${clockTime((target??actual)/1000)}，总时长${clockTime(duration/1000)}`);
     const delta=target===undefined?0:target-actual;
     // ADR-127: on the bar the preview rides above its mark, so the line keeps its length; the cast panel keeps it in the time.
-    const now=`${clockTime(actual/1000)} / ${clockTime(duration/1000)}`,bar=!!this.options.openSettings;setHidden(this.bubble,!bar||target===undefined);
+    const now=duration||!place?`${clockTime(actual/1000)} / ${clockTime(duration/1000)}`:clockTime(place/1000),bar=!!this.options.openSettings;setHidden(this.bubble,!bar||target===undefined);
     if(target===undefined)setText(this.timer,now);
     else if(bar){setText(this.timer,now);setText(this.bubble,`预览 ${clockTime(target/1000)}（${delta<0?'-':'+'}${clockTime(Math.abs(delta)/1000)}）`);this.bubble.style.setProperty('--at',this.marker.style.left);}
     else setText(this.timer,`${now} · 预览 ${clockTime(target/1000)} · 确认后跳转`);

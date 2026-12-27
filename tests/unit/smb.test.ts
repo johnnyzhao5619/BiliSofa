@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 import { hmac, md4, md5, sha256 } from '../../packages/media/src/smb-crypto.ts';
 import { ntlmAnswer, SmbClient, SmbError, type SmbLogin, type SmbTransport } from '../../packages/media/src/smb-client.ts';
 import { byteRange, relay } from '../../packages/media/src/share-relay.ts';
-import { parseNasServer, parseNasVideo, parseShareEntries, sharePath, shareServer, shareUrl } from '../../packages/contracts/src/nas.ts';
+import { parseNasServer, parseNasVideo, parseShareEntries, sharePath, shareServer, fileUrl } from '../../packages/contracts/src/nas.ts';
 import { NasShare, ShareLogins, type ShareAnswer } from '../../apps/tv/src/platform/nas-share.ts';
 import { ShareSockets } from '../../apps/tv/src/platform/share-sockets.ts';
 import { smbServer, type FakeOptions, type Tree } from './smb-server.ts';
@@ -72,7 +72,7 @@ test('ADR-123 several reads travel together, answers may come in any order, and 
 });
 test('ADR-123 share addresses stay on private hosts; rows become folders and videos', () => {
   const server = shareServer('192.168.1.20', ' SAMPLE\u0001PC '); assert.deepEqual(server, { base: 'smb://192.168.1.20', control: 'smb://192.168.1.20', name: 'SAMPLE PC' }); assert.deepEqual(parseNasServer(JSON.parse(JSON.stringify(server))), server);
-  for (const bad of ['smb://8.8.8.8/a', 'smb://u:p@192.168.1.20/a', 'smb://192.168.1.20:445/a', 'smb://nas/a', 'http://192.168.1.20/a', 'smb://192.168.1.20/%zz', 'smb://192.168.1.20/a?b']) assert.throws(() => shareUrl(bad), bad);
+  for (const bad of ['smb://8.8.8.8/a', 'smb://u:p@192.168.1.20/a', 'smb://192.168.1.20:445/a', 'smb://nas/a', 'http://192.168.1.20/a', 'smb://192.168.1.20/%zz', 'smb://192.168.1.20/a?b']) assert.throws(() => fileUrl(bad), bad);
   const rows = parseShareEntries([{ name: '合集', folder: true }, { name: '100% #1?.mkv', folder: false }, { name: 'a.srt', folder: false }, { name: '@Recycle', folder: true }, { name: 'a/b', folder: true }, null], server.base, 'SampleDisk/电影');
   assert.deepEqual(rows.map(r => [r.kind, r.id, r.title]), [['folder', 'SampleDisk/电影/合集', '合集'], ['video', 'SampleDisk/电影/100% #1?.mkv', '100% #1?']]);
   const video = rows[1]!; assert.ok(video.kind === 'video'); assert.equal(sharePath(video.url), 'SampleDisk/电影/100% #1?.mkv'); assert.deepEqual(parseNasVideo(JSON.parse(JSON.stringify(video)), server.base), video); assert.throws(() => parseNasVideo(video, 'smb://192.168.1.21'));

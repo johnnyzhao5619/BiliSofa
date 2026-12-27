@@ -29,12 +29,14 @@ async function settings(page:Page,section:'data'|'help'){
  for(let i=0;i<4&&!(await page.locator('[data-focus-id=nav-settings]').isVisible());i++)await page.keyboard.press('Escape');
  await page.locator('[data-focus-id=nav-settings]').click();await page.locator('[data-focus-id=settings-section-'+section+']').click();
 }
+/** The help page names the last read that ended: the home page's own must be over first. */
+const homeRead=(page:Page)=>expect(page.locator('[data-focus-id^=shelf-ranking-]').first()).toBeAttached();
 const status=(page:Page)=>page.locator('.tv-home .tv-status').first();
 const firstCard=(page:Page)=>page.locator('#pages [data-focus-id^=home-card-]').first();
 const saved=(page:Page)=>page.evaluate(k=>localStorage.getItem(k),KEY);
 test('ADR-106 a guest category read obtains the visitor identity once, keeps it on this TV and passes B站\'s visitor gate',async({page})=>{
  const errors=await mediaSetup(page,false);await routes(page,'visitor-required');
- expect(await saved(page)).toBeNull();
+ expect(await saved(page)).toBeNull();await homeRead(page);
  await category(page);await expect(firstCard(page)).toBeVisible();await expect(status(page)).toContainText('分区排行榜');
  const kept=JSON.parse((await saved(page))!);expect(Object.keys(kept)).toEqual(['version','b3','b4','at']);
  expect(kept.b4).toBe(encodeURIComponent('0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F012345-102300000-abc+/=='));
@@ -62,7 +64,7 @@ test('ADR-106 设置 → 本机数据 clears the identity with one press, keeps 
  const again=JSON.parse((await saved(page))!).at;expect(again).toBeGreaterThanOrEqual(first);expect(errors).toEqual([]);
 });
 test('ADR-106 a refused guest read suggests signing in; a refused signed-in read does not',async({page})=>{
- const errors=await mediaSetup(page,false);await routes(page,'api');
+ const errors=await mediaSetup(page,false);await routes(page,'api');await homeRead(page);
  await category(page);await expect(status(page)).toHaveText(/^B站暂时限制了访问（风控 -352），约 (60|59) 秒后可重试；登录后通常更稳定$/);
  await settings(page,'help');await expect(page.locator('.tv-public-note')).toHaveText('最近一次分区读取：游客（带访客标识） · B站返回 -352');expect(errors).toEqual([]);
 });

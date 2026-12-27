@@ -25,8 +25,9 @@ const recent = new Map<string, { at: number; items: PopularCard[] }>();
  * row keeps its own retry; no automatic retries, so rate-limited sources (API -352/HTTP 412) are not hammered.
  * ADR-116: a row first shows the last snapshot (no older than a day) and is replaced in place when its read
  * lands; a failed refresh keeps the snapshot and says so. R16: a row with cards that is on the screen keeps them until
- * it is out of sight, and every row state has the same height, so nothing moves under the remote. */
-export function homeShelves(owner: ResourceOwner, services: HomeServices, changed: () => void, actions: (card: PopularCard) => { choose(): void; hold: HoldHandlers }, openGrid: (source: HomeSource, from: string) => void, top: () => string | undefined, snapshots: HomeSnapshots = homeSnapshots()): { node: HTMLElement; cards(): PopularCard[]; first(): string | undefined; opening(): string | undefined } {
+ * it is out of sight, and every row state has the same height, so nothing moves under the remote.
+ * While the full grid covers the rows (`covered`) none is read: both use the account's one lane, where a newer read cancels the older. */
+export function homeShelves(owner: ResourceOwner, services: HomeServices, changed: () => void, actions: (card: PopularCard) => { choose(): void; hold: HoldHandlers }, openGrid: (source: HomeSource, from: string) => void, top: () => string | undefined, covered: () => boolean, snapshots: HomeSnapshots = homeSnapshots()): { node: HTMLElement; resume(): void; cards(): PopularCard[]; first(): string | undefined; opening(): string | undefined } {
   const node = document.createElement('div'); node.className = 'tv-shelves';
   const runtime = new PublicContentRuntime(services.signedRanking ? { ranking: services.signedRanking } : {}), art = new CoverArt(), controller = new AbortController();
   owner.add('home-shelves', async () => { controller.abort(); art.close(); if (!(await runtime.close()).closed) throw new DomainError('unknown'); });
@@ -109,6 +110,7 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
     shelf.node.classList.toggle('tv-shelf-loading', !!shelf.row.querySelector('.tv-card-skeleton'));
     queue = queue.then(async () => {
       if (owner.signal.aborted) return;
+      if (covered()) { shelf.state = 'idle'; return; }
       try {
         const items = unique(await read(shelf)); if (owner.signal.aborted) return;
         show(shelf, items, ROW); shelf.state = 'ready'; shelf.status.textContent = items.length ? '' : '暂时没有内容';
@@ -117,6 +119,7 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
         focusFirst(shelf);
       } catch (error) {
         if (owner.signal.aborted) return;
+        if (covered() && error instanceof DomainError && error.code === 'cancelled') { shelf.state = 'idle'; return; } // the grid took the lane; `resume` reads it again
         const limited = limitedFrom(error);
         shelf.status.title = limited ? 'limited' : error instanceof DomainError ? error.code : 'invalid';
         // ADR-116: a failed refresh keeps the last snapshot on screen and says it is the last one.
@@ -134,7 +137,7 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
    * Not while a page covers the home (e.g. 谁在观看 over a guest home): focus coming back starts it instead. */
   function after(shelf: Shelf): void {
     const next = shelves[shelves.indexOf(shelf) + 1];
-    if (!owner.signal.aborted && next?.state === 'idle' && !document.querySelector('#overlays>section')) void load(next);
+    if (!owner.signal.aborted && !covered() && next?.state === 'idle' && !document.querySelector('#overlays>section')) void load(next);
   }
   /** The first row takes focus only if the viewer has not moved anywhere yet. */
   function focusFirst(shelf: Shelf): void {
@@ -188,5 +191,5 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
   // The first row that has stops (a loading row has none), so the row above can always move down.
   const firstRow = () => [...shelves.map(cards), [...categoryButtons.querySelectorAll<HTMLButtonElement>('button')]].find(list => list.length) ?? [];
   // `opening` is the first row's first card only: the page opens there when a snapshot already drew it.
-  return { node, cards: () => unique(shelves.flatMap(shelf => shelf.items)), first: () => firstRow()[0]?.dataset.focusId, opening: () => cards(shelves[0]!).find(b => b.classList.contains('tv-card'))?.dataset.focusId };
+  return { node, resume: () => { const next = shelves.find(shelf => shelf.state === 'idle'); if (next) void load(next); }, cards: () => unique(shelves.flatMap(shelf => shelf.items)), first: () => firstRow()[0]?.dataset.focusId, opening: () => cards(shelves[0]!).find(b => b.classList.contains('tv-card'))?.dataset.focusId };
 }

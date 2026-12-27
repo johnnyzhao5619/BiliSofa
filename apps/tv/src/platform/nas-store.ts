@@ -10,8 +10,8 @@ export type CaptionSize = 'small' | 'medium' | 'large';
 /** What happens with a half-watched video: go on, ask first, start again (still recording), or record nothing. */
 export type NasResume = 'continue' | 'ask' | 'start' | 'off';
 export interface NasView { order: NasOrder; caption: CaptionSize; resume: NasResume; /** Look for online subtitles by itself; undefined until the viewer first asks for some. */ online?: boolean; }
-/** Half-watched videos with the folder they are in, so the next episode is still known. */
-export interface NasRecent { video: NasVideo; folder: string; }
+/** Half-watched videos with their device and folder, so the next episode is still known. */
+export interface NasRecent { video: NasVideo; folder: string; device: NasServer; }
 /** Which NAS this TV uses and where each video stopped. Kept on the TV only, shared by every viewer, no credentials. */
 export class NasStore {
   constructor(private readonly storage: StorageApi | undefined) {}
@@ -22,16 +22,16 @@ export class NasStore {
   /** Where to continue, and whether the video was seen to its end. */
   progress(video: NasVideo): { at: number; done: boolean } { if (this.view().resume === 'off') return { at: 0, done: false }; const at = this.positions().find(p => p[0] === nasKey(video))?.[1]; return { at: at ?? 0, done: at === 0 }; }
   /** The first half minute and the last minute are no place to continue from; the last minute counts as seen. */
-  observe(video: NasVideo, timeMs: number, durationMs: number, folder: string): void {
+  observe(video: NasVideo, timeMs: number, durationMs: number, folder: string, device: NasServer): void {
     if (this.view().resume === 'off') return;
     const at = Math.floor(timeMs), key = nasKey(video), done = at >= durationMs - NEAR_END_MS; if (at < MIN_MS && !done) return;
     this.write(POSITIONS, [[key, done ? 0 : at], ...this.positions().filter(p => p[0] !== key)].slice(0, KEEP));
-    this.write(RECENT, [...(done ? [] : [{ video, folder }]), ...this.recent().filter(r => nasKey(r.video) !== key)].slice(0, RECENTS));
+    this.write(RECENT, [...(done ? [] : [{ video, folder, device }]), ...this.recent().filter(r => nasKey(r.video) !== key)].slice(0, RECENTS));
   }
   recent(): NasRecent[] {
     if (this.view().resume === 'off') return [];
-    const base = this.server()?.base, rows = this.read(RECENT); if (!base || !Array.isArray(rows)) return [];
-    return rows.slice(0, RECENTS).flatMap((row: Partial<NasRecent> | null) => { try { return row && typeof row.folder === 'string' && row.folder.length <= 1024 ? [{ video: parseNasVideo(row.video, base), folder: row.folder }] : []; } catch { return []; } });
+    const rows = this.read(RECENT); if (!Array.isArray(rows)) return [];
+    return rows.slice(0, RECENTS).flatMap((row: Partial<NasRecent> | null) => { try { const device = parseNasServer(row?.device ?? this.server()); /* before ADR-128 only the remembered NAS was written */ return typeof row!.folder === 'string' && row!.folder.length <= 1024 ? [{ video: parseNasVideo(row!.video, device.base), folder: row!.folder, device }] : []; } catch { return []; } });
   }
   /** Every position and 继续观看; the NAS and the settings stay. */
   clearRecords(): void { for (const name of [POSITIONS, RECENT, ONLINE]) try { this.storage?.removeItem(name); } catch { /* nothing kept */ } }

@@ -1,14 +1,15 @@
 import { DomainError } from './index.ts';
 import { MAX_MEDIA_MS } from './media-limits.ts';
-/** ADR-121: an optional DLNA media server on the viewer's own network. Every address is a private IPv4 host on one of two
- * fixed ports (the QNAP/MiniDLNA service and Twonky), and everything a server sends is plain data: bounded, never markup. */
+/** ADR-121, ADR-123, ADR-128: a DLNA media server or a shared folder on the viewer's own network, or a USB drive in the TV. Network
+ * addresses are private IPv4 hosts only, media servers one of two fixed ports (the QNAP/MiniDLNA service and Twonky), and everything a
+ * device sends is plain data: bounded, never markup. */
 const DESCRIPTIONS: Readonly<Record<string, string>> = { 8200: '/rootDesc.xml', 9000: '/dev0/desc.xml' };
 export const NAS_PORTS = Object.keys(DESCRIPTIONS).map(Number);
 export const NAS_ROOT = '0';
 export const NAS_XML_LIMIT = 8 * 1024 * 1024;
 export interface NasServer { base: string; control: string; name: string; }
 export interface NasFolder { kind: 'folder'; id: string; title: string; }
-export interface NasVideo { kind: 'video'; id: string; title: string; url: string; durationMs: number; resolution: string; format: string; /** Cover address, or nothing. */ picture: string; /** When the file was added, sortable text, or nothing. */ date: string; }
+export interface NasVideo { kind: 'video'; id: string; title: string; url: string; durationMs: number; resolution: string; format: string; /** Cover address, or nothing. */ picture: string; /** When the file was added, sortable text, or nothing. */ date: string; /** Subtitle files that lie beside it; `name` is what their name adds to the video's. */ beside?: { url: string; name: string }[]; }
 export type NasEntry = NasFolder | NasVideo;
 export interface NasListing { entries: NasEntry[]; returned: number; total: number; }
 function privateHost(host: string): boolean {
@@ -17,9 +18,9 @@ function privateHost(host: string): boolean {
   const [a, b] = parts as [number, number];
   return a === 10 || a === 192 && b === 168 || a === 172 && b >= 16 && b <= 31;
 }
-/** The only destinations the NAS feature may open; returns the normalized URL. */
+/** The only addresses this app may open; returns the normalized URL. */
 export function nasUrl(value: string, base?: string): string {
-  if (base?.startsWith('smb:')) return shareUrl(value, base);
+  if (base && !base.startsWith('http:')) return fileUrl(value, base);
   let url: URL; try { url = new URL(value, base); } catch { throw new DomainError('invalid'); }
   if (value.length > 2048 || url.protocol !== 'http:' || url.username || url.password || !privateHost(url.hostname) || !(url.port in DESCRIPTIONS)) throw new DomainError('invalid');
   if (base !== undefined && url.hostname !== new URL(base).hostname) throw new DomainError('invalid');
@@ -37,25 +38,39 @@ export function lanHosts(address: string): string[] {
   const own = address.split('.').map(Number), prefix = own.slice(0, 3).join('.');
   return Array.from({ length: 254 }, (_, i) => i + 1).filter(n => n !== own[3]).map(n => `${prefix}.${n}`);
 }
-/** ADR-123: a file on a Windows, Mac or NAS share. The address is this app's own notation; only the share worker opens it. */
-export function shareUrl(value: string, base?: string): string {
-  let url: URL; try { url = new URL(value); decodeURIComponent(url.pathname); } catch { throw new DomainError('invalid'); }
-  if (url.protocol !== 'smb:' || url.username || url.password || url.port || url.search || url.hash || !privateHost(url.hostname) || base !== undefined && url.hostname !== new URL(base).hostname) throw new DomainError('invalid');
-  return url.href;
+/** A file in a shared folder (`smb://address/folder/file`) or on a USB drive (`usb://drive/folder/file`): this app's own notation.
+ * It is taken apart here, because browsers before Chrome 130 do not understand such addresses. */
+function own(value: string): { kind: string; host: string; path: string } {
+  const [, kind, host, path = ''] = /^(smb|usb):\/\/([A-Za-z0-9_.-]{1,64})(\/[^?#]*)?$/.exec(value) ?? [];
+  try { if (kind && (kind === 'usb' || privateHost(host!)) && !/(^|\/)\.{1,2}(\/|$)/.test(decodeURIComponent(path))) return { kind, host: host!, path }; } catch { /* a broken escape */ }
+  throw new DomainError('invalid');
+}
+export function fileUrl(value: string, base?: string): string {
+  const { kind, host } = own(value); if (base !== undefined) { const of = own(base); if (kind !== of.kind || host !== of.host) throw new DomainError('invalid'); }
+  return value;
 }
 export const isShare = (server: Pick<NasServer, 'base'>): boolean => server.base.startsWith('smb:');
+export const isUsb = (server: Pick<NasServer, 'base'>): boolean => server.base.startsWith('usb:');
+/** The address of a network device, or the drive's own label. */
+export const hostOf = (address: string): string => address.startsWith('http:') ? new URL(address).hostname : own(address).host;
 export function shareServer(host: string, name: string): NasServer { return parseNasServer({ base: `smb://${host}`, control: `smb://${host}`, name: plain(name, 80) || host }); }
+export function usbServer(label: string): NasServer { return parseNasServer({ base: `usb://${label}`, control: `usb://${label}`, name: 'USB' }); }
 /** `share/folder/file` of an address. */
-export const sharePath = (url: string): string => new URL(url).pathname.slice(1).split('/').map(decodeURIComponent).join('/');
+export const sharePath = (url: string): string => own(url).path.slice(1).split('/').map(decodeURIComponent).join('/');
 const FILMS = /\.(mp4|m4v|mov|mkv|webm|avi|ts|m2ts|mts|mpg|mpeg|wmv|flv|rmvb|rm|vob|3gp)$/i;
-/** Folders and videos of one shared folder; everything else, and the system's own folders, stay out. */
+const WORDS = /^(.*?)\.(srt|ass|ssa)$/i, MAX_BESIDE = 8;
+/** Folders and videos of one folder, each video with the subtitle files named after it; everything else, and the system's own folders, stay out. */
 export function parseShareEntries(rows: unknown, base: string, folder: string): NasEntry[] {
   if (!Array.isArray(rows)) throw new DomainError('invalid');
-  return rows.flatMap((row: { name?: unknown; folder?: unknown } | null): NasEntry[] => {
-    const name = row?.name; if (typeof name !== 'string' || !name || name.length > 255 || /[/\\\u0000]/.test(name) || /^[@#$.]/.test(name)) return [];
+  const files = rows.flatMap((row: { name?: unknown; folder?: unknown } | null) => { const name = row?.name; return typeof name !== 'string' || !name || name.length > 255 || /[/\\\u0000]/.test(name) || /^([@#$.]|System Volume Information$)/.test(name) ? [] : [{ name, folder: row!.folder === true }]; });
+  const address = (id: string) => fileUrl(`${base}/${id.split('/').map(encodeURIComponent).join('/')}`, base), texts = files.filter(f => !f.folder && WORDS.test(f.name));
+  return files.flatMap(({ name, folder: inner }): NasEntry[] => {
     const id = folder ? `${folder}/${name}` : name, title = plain(name, 300); if (id.length > 1024 || !title) return [];
-    if (row!.folder === true) return [{ kind: 'folder', id, title }];
-    const type = FILMS.exec(name)?.[1]; return !type || !folder ? [] : [{ kind: 'video', id, title: title.slice(0, -type.length - 1) || title, url: shareUrl(`${base}/${id.split('/').map(encodeURIComponent).join('/')}`, base), durationMs: 0, resolution: '', format: type.toUpperCase(), picture: '', date: '' }];
+    if (inner) return [{ kind: 'folder', id, title }];
+    const type = FILMS.exec(name)?.[1]; if (!type || !folder && base.startsWith('smb:')) return [];
+    const stem = name.slice(0, -type.length - 1).toLowerCase(), beside = texts.filter(f => { const text = f.name.toLowerCase(); return text.startsWith(stem) && /^[ ._-]/.test(text.slice(stem.length)); }).slice(0, MAX_BESIDE)
+      .map(f => ({ url: address(folder ? `${folder}/${f.name}` : f.name), name: plain(WORDS.exec(f.name)![1]!.slice(stem.length).replace(/^[ ._-]+/, ''), 60) }));
+    return [{ kind: 'video', id, title: title.slice(0, -type.length - 1) || title, url: address(id), durationMs: 0, resolution: '', format: type.toUpperCase(), picture: '', date: '', ...(beside.length ? { beside } : {}) }];
   });
 }
 export function nasDescriptionUrl(base: string): string { const port = new URL(nasUrl(base)).port; return nasUrl(DESCRIPTIONS[port]!, base); }
@@ -81,7 +96,7 @@ export function parseNasDescription(xml: string, base: string): NasServer {
 export function parseNasServer(value: unknown): NasServer {
   const v = value as Partial<NasServer> | null;
   if (!v || typeof v !== 'object' || typeof v.base !== 'string' || typeof v.control !== 'string' || typeof v.name !== 'string' || !v.name || v.name.length > 80) throw new DomainError('invalid');
-  if (v.base.startsWith('smb:')) { const base = shareUrl(v.base).replace(/\/$/, ''); if (v.control !== base || new URL(base).pathname.length > 1) throw new DomainError('invalid'); return { base, control: base, name: v.name }; }
+  if (!v.base.startsWith('http:')) { const { kind, host, path } = own(v.base), base = `${kind}://${host}`; if (path.length > 1 || v.control !== base) throw new DomainError('invalid'); return { base, control: base, name: v.name }; }
   const base = nasUrl(v.base).replace(/\/$/, ''), control = nasUrl(v.control, base);
   if (new URL(base).origin !== base || new URL(control).origin !== base) throw new DomainError('invalid');
   return { base, control, name: v.name };
@@ -130,6 +145,6 @@ export function parseNasVideo(value: unknown, base: string): NasVideo {
 }
 /** Folders first, then videos, each in the order a person expects (第2集 before 第10集). */
 export function sortNasEntries(entries: readonly NasEntry[], newestFirst = false): NasEntry[] {
-  const order = new Intl.Collator('zh-CN', { numeric: true });
+  const order = new Intl.Collator(['zh-CN', 'en'], { numeric: true });
   return [...entries].sort((a, b) => a.kind === b.kind ? newestFirst && a.kind === 'video' && b.kind === 'video' && a.date !== b.date ? (a.date < b.date ? 1 : -1) : order.compare(a.title, b.title) : a.kind === 'folder' ? -1 : 1);
 }

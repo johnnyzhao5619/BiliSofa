@@ -7,7 +7,7 @@
 - 记录实际型号/地区/固件/平台/引擎、API/权限、遥控器、媒体路线。2025 官方基线 Tizen 9.0/Chromium M120，不是当前 TV 实测；相似 U8000F 的 model group 不等于本机映射。
 - build target 依确认后的最低设备；语法转换不补缺失 API。DOM/MSE、AVPlay、WASM、.NET 分别建表。
 - config.xml 定义稳定 ID、x.y.z、入口、TV profile/最低平台、权限及访问政策。权限逐项记录 API、用途、级别、证书、设备结果，不复制全部示例；普通证书不授予 partner 权限。
-- tv.inputdevice 对应额外键，internet 对应 Socket/cURL；Product API 权限按所用 API 核对。
+- tv.inputdevice 对应额外键，internet 对应 Socket/cURL；filesystem.read 与 externalstorage 对应只读U盘（ADR-128）；Product API 权限按所用 API 核对。
 - WARP/CSP分别设计：本地脚本、必要 image/media/connect；WASM 编译、worker/blob、Samsung API script、loopback例外逐项验证。不能用 * 或全局 unsafe-eval 默认修复，也不直接套现代浏览器 CSP 字符串。
 
 ## 媒体

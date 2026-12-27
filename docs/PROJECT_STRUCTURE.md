@@ -42,7 +42,7 @@
 | W05保留互动 | video-interactions DTO/私有合同/解析、InteractionRuntime/Worker/C、InteractionWrites/独立持久日志及播放页预览 | ADR-062/080；F11所请求正常路径USER PASS，最终故障与F17真实验收OPEN；不重放旧意图 |
 | F06候选 | 私密源/生产桥、控制/分P、本地续播与运行时回退 | ADR-051/055；0.21.1已请求组及0.21.3跨内容回退USER PASS |
 | F18候选 | live-product合同/解析、LivePlayback、单运行时API→匿名HLS中转、近期消息视图 | ADR-053/057；浏览组通过，实播失败并由用户延期；证据分层 |
-| R26/R27 我的 NAS | contracts `nas.ts`；media `smb-client`、`share-relay`、`dts-*`、`matroska-*`、`ass`、`picture-subtitles`、`subtitle-*`、`online-subtitles`；platform `nas-*`、`online-subtitles`与`share-sockets`；app `product-nas`/`nas-player`；ui `subtitle-view` | ADR-121–126；网络与读文件只在Worker或`nas-client`（在线字幕亦经其`fetchBytes`） |
+| R26/R27 我的 NAS | contracts `nas.ts`；media `smb-client`、`share-relay`、`dts-*`、`matroska-*`、`ass`、`picture-subtitles`、`subtitle-*`、`online-subtitles`；platform `nas-*`、`usb`、`online-subtitles`与`share-sockets`；app `product-nas`/`nas-player`；ui `subtitle-view` | ADR-121–126、128；网络与读文件只在Worker或`nas-client`（在线字幕亦经其`fetchBytes`），U盘只经`usb` |
 | F17候选 | pgc-season详情/播放；pgc-follow列表/写门禁与持久回查 | ADR-052；已装机C只读组通过；真实追番写入未验收 |
 
 生成物只在ignored `build/`、`dist/`、`.local/`；私密签名、目标和会话在仓库外。依赖版本/来源/许可见[第三方声明](../THIRD_PARTY_NOTICES.md)，命令见[开发说明](DEVELOPMENT.md)。[原结构过程](https://github.com/johnnyzhao5619/BiliSofa/blob/a709767e0fd4b6eef741bd3193bafa6348ca0ff8/docs/archive/2026-10-19-process-records/PROJECT_STRUCTURE.md)保留追溯。

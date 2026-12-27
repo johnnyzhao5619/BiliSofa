@@ -47,14 +47,14 @@ test('ADR-121 random picks reach nested folders, never repeat and end when all w
 test('ADR-121 progress and 继续观看 are kept in the middle of a video only, survive a rescan and are checked when read', () => {
   const data = new Map<string, string>(), store = new NasStore({ getItem: k => data.get(k) ?? null, setItem: (k, v) => { data.set(k, v); }, removeItem: k => { data.delete(k); } });
   const video: NasVideo = { kind: 'video', id: '1', title: '示例', url: BASE + '/1.mkv', durationMs: 3600000, resolution: '', format: 'MKV', picture: '', date: '' };
-  assert.ok(store.remember({ base: BASE, control: BASE + '/c', name: 'n' }));
-  store.observe(video, 5000, 3600000, 'f'); assert.deepEqual(store.progress(video), { at: 0, done: false }); assert.deepEqual(store.recent(), []);
-  store.observe(video, 600000.7, 3600000, 'f'); assert.deepEqual(store.progress({ ...video, id: 'renumbered' }), { at: 600000, done: false }); assert.deepEqual(store.recent(), [{ video, folder: 'f' }]);
-  store.observe({ ...video, title: '另一个' }, 600000, 3600000, 'f'); assert.deepEqual(store.recent().map(r => r.video.title), ['另一个', '示例']);
-  store.observe(video, 3590000, 3600000, 'f'); assert.deepEqual(store.progress(video), { at: 0, done: true }); assert.deepEqual(store.recent().map(r => r.video.title), ['另一个']);
+  const NAS = { base: BASE, control: BASE + '/c', name: 'n' }; assert.ok(store.remember(NAS));
+  store.observe(video, 5000, 3600000, 'f', NAS); assert.deepEqual(store.progress(video), { at: 0, done: false }); assert.deepEqual(store.recent(), []);
+  store.observe(video, 600000.7, 3600000, 'f', NAS); assert.deepEqual(store.progress({ ...video, id: 'renumbered' }), { at: 600000, done: false }); assert.deepEqual(store.recent(), [{ video, folder: 'f', device: NAS }]);
+  store.observe({ ...video, title: '另一个' }, 600000, 3600000, 'f', NAS); assert.deepEqual(store.recent().map(r => r.video.title), ['另一个', '示例']);
+  store.observe(video, 3590000, 3600000, 'f', NAS); assert.deepEqual(store.progress(video), { at: 0, done: true }); assert.deepEqual(store.recent().map(r => r.video.title), ['另一个']);
   data.set('bilisofa.nas.recent.v1', JSON.stringify([{ video: { ...video, url: 'http://8.8.8.8:8200/a' }, folder: 'f' }, { video: { ...video, picture: 'http://192.168.1.99:8200/a.jpg' }, folder: 'f' }, null, { video, folder: 'f' }])); assert.equal(store.recent().length, 1); store.drop(video); assert.deepEqual(store.recent(), []);
   assert.deepEqual(store.view(), { order: 'name', caption: 'medium', resume: 'continue' }); store.keepView({ order: 'date' }); store.keepView({ caption: 'large' }); assert.deepEqual(store.view(), { order: 'date', caption: 'large', resume: 'continue' });
-  store.observe(video, 700000, 3600000, 'f'); store.keepView({ resume: 'off' }); assert.deepEqual([store.progress(video).at, store.recent().length], [0, 0]); store.observe(video, 800000, 3600000, 'f'); store.keepView({ resume: 'start' }); assert.deepEqual([store.progress(video).at, store.recent().length], [700000, 1]); // off records nothing and loses nothing
+  store.observe(video, 700000, 3600000, 'f', NAS); store.keepView({ resume: 'off' }); assert.deepEqual([store.progress(video).at, store.recent().length], [0, 0]); store.observe(video, 800000, 3600000, 'f', NAS); store.keepView({ resume: 'start' }); assert.deepEqual([store.progress(video).at, store.recent().length], [700000, 1]); // off records nothing and loses nothing
   store.clearRecords(); assert.deepEqual([store.progress(video).at, store.recent().length, store.view().resume, store.server()?.name], [0, 0, 'start', 'n']);
   store.forget(); assert.equal(store.server(), undefined); assert.equal(data.size, 0);
   data.set('bilisofa.nas.server.v1', '{"base":"http://8.8.8.8:8200","control":"http://8.8.8.8:8200/c","name":"x"}'); data.set('bilisofa.nas.positions.v1', '[["示例|3600000",-5],7]'); assert.equal(store.server(), undefined); assert.equal(store.progress(video).at, 0);

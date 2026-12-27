@@ -31,6 +31,7 @@ import { localSettings } from './local-settings.ts';
 import { AppDiagnostics } from './app-diagnostics.ts';
 import { onListSkips } from '../platform/list-skips.ts';
 import { AccountWorkspace } from './account-workspace.ts';
+import { onScreen } from './nas-player.ts';
 import { RetainedWrites } from '../../../../packages/bili-client/src/retained-writes.ts';
 import {interactionWrites} from '../platform/interaction-journal.ts';
 import { writeJournal } from '../platform/write-journal.ts';
@@ -60,7 +61,7 @@ const root = document.querySelector<HTMLElement>('#pages')!, overlays = document
 {let notice:ReturnType<typeof setTimeout>|undefined;new MutationObserver(()=>{clearTimeout(notice);const text=feedback.textContent??'';if(text&&!/正在|未确认|扫码|登录|失效|重新打开|权限/.test(text))notice=setTimeout(()=>{if(feedback.textContent===text)feedback.textContent='';},4000);}).observe(feedback,{childList:true,characterData:true,subtree:true});}
 const repository = protectedAccountStore(), login = new LoginCoordinator(repository, () => new IdentityWorkerClient());
 const queues=localQueues();
-const profiles = localProfiles(), diagnostics = new AppDiagnostics('U5-0.69.5'); diagnostics.add('app','started'); onListSkips(() => diagnostics.add('app','list_items_skipped'));document.body.classList.add('product-instant');document.body.classList.add('product-stream');
+const profiles = localProfiles(), diagnostics = new AppDiagnostics('U5-0.70.2'); diagnostics.add('app','started'); onListSkips(() => diagnostics.add('app','list_items_skipped'));document.body.classList.add('product-instant');document.body.classList.add('product-stream');
 const histories=searchHistories();
 const writes = new RetainedWrites(writeJournal());
 function writeSummary(id:string){const old=writes.summary(id),video=interactionWrites().summary(id);return old&&video?{total:old.total+video.total,unknown:old.unknown+video.unknown}:undefined;}
@@ -223,8 +224,22 @@ const shell = new TvShell(document, root, overlays, (route, owner): HTMLElement 
 }, 15000, () => { if (selecting && !document.hidden) void use(); }, mediaCommand);
 diagnostics.add('app', registerMediaKeys() === 'registered' ? 'media_keys_registered' : 'media_keys_unavailable');
 workspace = new AccountWorkspace(shell, repository, accountRuntime, undefined, 16000, writes, true);
+/** ADR-128: a video from the viewer's own NAS or USB drive stays open while something else is in front, such as the TV's page for a drive just
+ * plugged in. The account below it is closed and confirmed anew as soon as that video is left. */
+let accountWaits = false;
+onScreen.closed = () => {
+  if (!accountWaits || disposed) return; accountWaits = false; if (!document.hidden && workspace.state.kind === 'guest') return;
+  void workspace.setHidden(true).catch(e => { feedback.textContent = message(e); });
+  if (!document.hidden) void selection(() => workspace.setHidden(false), () => workspace.state.kind === 'active' ? '账号身份已重新确认' : '已返回游客界面');
+};
 const visibility = () => {
   if (disposed) return;
+  const { player } = onScreen;
+  if (player) {
+    if (document.hidden) { diagnostics.add('lifecycle','suspended'); accountWaits = true; player.leave(); void publicKernel().close(); dropWarmAccountKernel(); }
+    else { diagnostics.add('lifecycle','resumed'); player.back(); }
+    return;
+  }
   // ADR-108: the resident public kernel closes with the app and starts again on the next read.
   if (document.hidden) { diagnostics.add('lifecycle','suspended'); selectionEpoch++; selecting = false; void publicKernel().close(); dropWarmAccountKernel(); void workspace.setHidden(true).catch(e => { feedback.textContent = message(e); }); }
   else { diagnostics.add('lifecycle','resumed'); void selection(() => workspace.setHidden(false), () => workspace.state.kind === 'active' ? '账号身份已重新确认' : '已返回游客界面'); }

@@ -1,9 +1,9 @@
 import { SmbClient, SmbError, type SmbFile, type SmbLogin } from '../../../../packages/media/src/smb-client.ts';
-import { partReader, relay, type RelayItem, type RelaySocket, type RelaySound } from '../../../../packages/media/src/share-relay.ts';
+import { partReader, relay, type ShareReader, type RelayItem, type RelaySocket, type RelaySound } from '../../../../packages/media/src/share-relay.ts';
 import { patch, planDts, type DtsPlan } from '../../../../packages/media/src/dts-matroska.ts';
 import { SoundPool, SoundPort } from '../../../../packages/media/src/dts-sound.ts';
 import { shareSockets } from './share-sockets.ts';
-import type { ShareAnswer, ShareRequest } from './nas-share.ts';
+import type { DriveAnswer, DriveQuestion, ShareAnswer, ShareRequest } from './nas-share.ts';
 /** ADR-123: every connection to a Windows, Mac or NAS share lives here. It reads only, and plays through the TV's own loopback address. */
 const PORT = 40326, CONNECT_MS = 5000, ANSWER_MS = 20000, SCAN_MS = 1200, PARALLEL = 48, HEAD = 262144;
 const sockets = shareSockets(), random = (length: number) => crypto.getRandomValues(new Uint8Array(length));
@@ -40,15 +40,28 @@ function soundOf(mine: NonNullable<typeof playing>): RelaySound {
     convert: (track, frames) => playing === mine && sounds ? sounds.convert(track, frames) : Promise.reject(new SmbError('unsupported')),
   };
 }
+/** ADR-128: a USB drive read through the page. */
+const asked = new Map<number, (value: DriveAnswer['value']) => void>(); let questions = 0;
+function ask(question: { kind: 'open'; path: string } | { kind: 'read'; file: number; at: number; length: number }): Promise<number[] | Uint8Array> {
+  return new Promise((resolve, reject) => { const id = ++questions; asked.set(id, value => { asked.delete(id); if (value) resolve(value); else reject(new SmbError('network')); }); post({ ask: id, ...question }); });
+}
+const drive: ShareReader = {
+  readSize: 1048576,
+  open: async (share, path) => { const [file, size] = await ask({ kind: 'open', path: `${share}/${path.replace(/\\/g, '/')}` }) as number[]; return { id: new Uint8Array(0), tree: file!, size: size! }; },
+  read: async (file, at, length) => await ask({ kind: 'read', file: file.tree, at, length }) as Uint8Array,
+  release: async file => { post({ ask: ++questions, kind: 'close', file: file.tree }); },
+};
+const post = (message: ShareAnswer | DriveQuestion) => (self as unknown as { postMessage(message: ShareAnswer | DriveQuestion): void }).postMessage(message);
+const from = <T>(isDrive: boolean | undefined, use: (reader: ShareReader) => Promise<T>): Promise<T> => isDrive ? use(drive) : fresh(use);
 async function answer(request: ShareRequest): Promise<unknown> {
   switch (request.kind) {
     case 'connect': { shut(); drop(); target = { host: request.host, login: request.login }; const c = await current(); return c.server; }
     case 'list': return fresh(async c => { const { share, path } = split(request.path); return share ? c.list(share, path) : (await c.shares()).map(name => ({ name, folder: true, size: 0 })); });
-    case 'head': return fresh(async c => { const { share, path } = split(request.path), file = await c.open(share, path); try { const bytes = await c.read(file, 0, HEAD), plan = playing?.file === request.path ? await playing.plan : undefined; return plan ? patch(plan, bytes, 0) : bytes; } finally { await c.release(file); } });
+    case 'head': return from(request.usb, async c => { const { share, path } = split(request.path), file = await c.open(share, path); try { const bytes = await c.read(file, 0, HEAD), plan = playing?.file === request.path ? await playing.plan : undefined; return plan ? patch(plan, bytes, 0) : bytes; } finally { await c.release(file); } });
     case 'play': {
       stopServer?.(); quiet(); const path = `/${Array.from(random(16), x => x.toString(16).padStart(2, '0')).join('')}/video.${/\.(\w{1,5})$/.exec(request.path)?.[1]?.toLowerCase() ?? 'bin'}`; const mine: NonNullable<typeof playing> = playing = { path, item: split(request.path), file: request.path }, sound = soundOf(mine);
       // Each request opens the file itself; the first one also renews a connection the NAS has dropped.
-      let port = PORT; const serve = (socket: RelaySocket) => { void relay(socket, asked => path === asked ? mine.item : undefined, () => fresh(async c => { await c.shareExists(mine.item.share); return c; }), sound); };
+      let port = PORT; const serve = (socket: RelaySocket) => { void relay(socket, asked => path === asked ? mine.item : undefined, () => request.usb ? Promise.resolve(drive) : fresh(async c => { await c.shareExists(mine.item.share); return c; }), sound); };
       // A Worker that broke leaves its port taken until the app restarts: the next one takes the port after it.
       for (;; port++) try { stopServer = need().listen(port, serve); break; } catch (error) { if (port >= PORT + 7) throw error; }
       return `http://127.0.0.1:${port}${path}`;
@@ -69,7 +82,7 @@ async function answer(request: ShareRequest): Promise<unknown> {
     }
   }
 }
-self.onmessage = (event: MessageEvent<ShareRequest & { id: number }>) => {
-  const { id } = event.data, reply = (message: ShareAnswer) => (self as unknown as { postMessage(message: ShareAnswer): void }).postMessage(message);
-  void answer(event.data).then(value => reply({ id, value }), error => reply({ id, issue: error instanceof SmbError ? error.code : 'network' }));
+self.onmessage = (event: MessageEvent<(ShareRequest & { id: number }) | DriveAnswer>) => {
+  if ('ask' in event.data) { asked.get(event.data.ask)?.(event.data.value); return; }
+  const { id } = event.data; void answer(event.data).then(value => post({ id, value }), error => post({ id, issue: error instanceof SmbError ? error.code : 'network' }));
 };

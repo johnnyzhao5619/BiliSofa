@@ -104,10 +104,11 @@ export function createCastProbePlayer(url: string, initialization?: PreparationI
   if (!/^http:\/\/127\.0\.0\.1:40324\/[a-f0-9]{32}\/cast\.mp4$/.test(url)) return undefined;
   return createLocalProbePlayer(url, true, initialization);
 }
-/** ADR-121: AVPlay reads the file from the viewer's NAS itself; only private hosts on the two DLNA ports pass. */
-export function createNasPlayer(url: string): AvplayBackend | undefined {
-  try { if (!/^http:\/\/127\.0\.0\.1:40326\/[a-f0-9]{32}\/video\.\w{1,5}$/.test(url) && nasUrl(url) !== url) return undefined; } catch { return undefined; }
-  return createLocalProbePlayer(url, true);
+/** ADR-121, ADR-128: AVPlay reads the file itself, from the viewer's NAS (private hosts on the two DLNA ports only) or a USB drive (a path).
+ * `fedHere`: the page itself hands over the bytes, so the TV's own seek would wait for ever for the page it blocks. */
+export function createNasPlayer(url: string, fedHere = false): AvplayBackend | undefined {
+  const local = url.startsWith('/'); try { if (!local && !/^http:\/\/127\.0\.0\.1:403(?:2[6-9]|3[0-3])\/[a-f0-9]{32}\/video\.\w{1,5}$/.test(url) && nasUrl(url) !== url) return undefined; } catch { return undefined; }
+  return createLocalProbePlayer(url, !local, undefined, fedHere, local);
 }
 export function createProbePlayer(): AvplayBackend | undefined { return createLocalProbePlayer('http://127.0.0.1:40323/probe.mpd'); }
 // Private fixed-room preflight result only; SDK owns subsequent HLS networking.
@@ -121,14 +122,14 @@ export function createLiveRelayProbePlayer(url: string): AvplayBackend | undefin
 export function createLiveRelayPlayer(url:string):AvplayBackend|undefined {
   try { return createLocalProbePlayer(liveRelayUrl(url)); } catch { return undefined; }
 }
-function createLocalProbePlayer(manifestUrl: string, progressiveBuffering = false, initialization?: PreparationInitialization): AvplayBackend | undefined {
+function createLocalProbePlayer(manifestUrl: string, progressiveBuffering = false, initialization?: PreparationInitialization, prebufferSeeking = false, ownFile = false): AvplayBackend | undefined {
   const api = platform.webapis?.avplay as AvplayApi | undefined;
   const saver = platform.webapis?.appcommon as ScreenSaverApi | undefined;
   if (!api || !saver || ['open', 'getState', 'setListener', 'setDisplayRect', 'prepareAsync', 'play', 'pause', 'seekTo', 'stop', 'close'].some(key => typeof (api as unknown as Record<string, unknown>)[key] !== 'function') || typeof saver.setScreenSaver !== 'function' || !saver.AppCommonScreenSaverState) return undefined;
   return new AvplayBackend(api, saver, url => {
     if (url !== manifestUrl) throw new Error('fixed_probe_source_only');
     return url;
-  }, progressiveBuffering, false, initialization);
+  }, progressiveBuffering, prebufferSeeking, initialization, ownFile);
 }
 
 export function probeAudioState(): string {

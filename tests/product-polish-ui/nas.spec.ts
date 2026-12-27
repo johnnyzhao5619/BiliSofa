@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import {test,expect,type Page} from '@playwright/test';
 import {setup,snapshot,tick} from '../w04-media-ui/fixture.ts';
 const BASE='http://192.168.1.20:8200',HOUR=3600000;
@@ -14,7 +15,7 @@ const MKV=Buffer.from([...element([0x1a,0x45,0xdf,0xa3],[1]),...element([0x18,0x
  ...element([0x1f,0x43,0xb6,0x75],[...element([0xe7],[0]),...shown(3,words('普通字幕')),...shown(4,words('0,0,Default,,0,0,0,,下面{\\c&H0000FF&}红字')),...shown(4,words('1,0,Top,,0,0,0,,上面')),...shown(4,words('2,1,Default,,0,0,0,,{\\pos(300,200)\\an7}招牌')),...shown(5,PICTURE)])])]);
 const tree:Record<string,string[]>={'0':[folder('1','Music'),folder('2','Videos')],'2':[folder('20','Folder')],'20':[folder('30','示例剧集'),video('v9','单独视频')],'30':[video('v10','第10集'),video('v2','第2集','2026-03-01'),video('v1','第1集')]};
 /** A synthetic DLNA server at one address; every other address of the network refuses. The decoder is the shared fixture. */
-async function nas(page:Page,state={down:false}){
+async function nas(page:Page,state={down:false},signedIn=false){
  const asked:string[]=[];
  await page.route(/^http:\/\/192\.168\.1\.\d+:(8200|9000)\//,async route=>{
   const url=route.request().url();asked.push(url);if(state.down||!url.startsWith(BASE))return route.abort();
@@ -25,13 +26,17 @@ async function nas(page:Page,state={down:false}){
   const body=route.request().postData()??'',rows=tree[/<ObjectID>([^<]*)</.exec(body)?.[1]??'']??[];
   return route.fulfill({headers,contentType:'text/xml',body:`<Result>${esc(`<DIDL-Lite>${rows.join('')}</DIDL-Lite>`)}</Result><NumberReturned>${rows.length}</NumberReturned><TotalMatches>${rows.length}</TotalMatches>`});
  });
- const errors=await setup(page,false);await expect(page.locator('[data-focus-id^=shelf-popular-]').first()).toBeFocused();
+ if(signedIn){
+  await page.route('**/identity/manifest.json',r=>r.fulfill({body:'{}'}));await page.route('**/identity/probe.js',r=>r.fulfill({contentType:'text/javascript',body:readFileSync('tests/identity-ui/native-fixture.js','utf8').replace('__VARIANT__','normal')}));
+  await page.addInitScript(()=>{const secret=JSON.stringify({schema:1,id:'bili_101',uid:'101',name:'合成101',expiresAt:Date.now()+600000,cookieLines:'.bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\tsynthetic-only\n.bilibili.com\tTRUE\t/\tTRUE\t0\tbili_jct\t'+'a'.repeat(32)+'\n.bilibili.com\tTRUE\t/\tTRUE\t0\tDedeUserID\t101\n'});Object.assign(globalThis,{tizen:{keymanager:{getData({name}:{name:string}){if(name!=='bilisofa.session.v1.slot0')throw {name:'NotFoundError'};return secret;},saveData(){},removeData(){}}}});});
+ }
+ const errors=await setup(page,false);if(signedIn){await page.locator('[data-focus-id=launch-account-bili_101]').click();await expect(page.locator('.tv-launch')).toHaveCount(0);}else await expect(page.locator('[data-focus-id^=shelf-popular-]').first()).toBeFocused();
  await page.evaluate(hour=>{const g=globalThis as unknown as {webapis:{avplay:Record<string,unknown>};mediaFixture:{duration(ms:number):void};nasOpened:string[];nasTracks:string[];tizen:unknown};
   g.nasOpened=[];g.nasTracks=[];g.mediaFixture.duration(hour);const a=g.webapis.avplay,open=a.open as (u:string)=>void;
   a.open=(u:string)=>{const own=u.startsWith('http://192.168.1.20:8200/MediaItems/');if(own)g.nasOpened.push(u.split('/').pop()!);open(own?'http://127.0.0.1:40324/'+'a'.repeat(32)+'/manifest.mpd':u);};
   const tracks=[{index:1,type:'AUDIO',extra_info:'{"language":"chi","fourCC":"AC3"}'},{index:2,type:'AUDIO',extra_info:'{"language":"eng","fourCC":"audio/x-aac"}'},{index:3,type:'TEXT',extra_info:'{"track_lang":"","fourCC":"text/plain"}'}];
   a.getTotalTrackInfo=()=>tracks;a.getCurrentStreamInfo=()=>tracks.slice(0,1);a.setSelectTrack=(type:string,index:number)=>g.nasTracks.push(type+index);a.setDisplayMethod=(mode:string)=>g.nasTracks.push(mode);
-  g.tizen={systeminfo:{getPropertyValue:(name:string,ok:(v:unknown)=>void,no:()=>void)=>name==='WIFI_NETWORK'?ok({status:'ON',ipAddress:'192.168.1.7'}):no()}};
+  g.tizen={...g.tizen as object,systeminfo:{getPropertyValue:(name:string,ok:(v:unknown)=>void,no:()=>void)=>name==='WIFI_NETWORK'?ok({status:'ON',ipAddress:'192.168.1.7'}):no()}};
  },HOUR);
  return {errors,asked,state};
 }
@@ -231,4 +236,71 @@ test('ADR-123 a shared folder with the USB disk is found, signed in to with the 
  await id(page,'nas-change').click();await expect(id(page,'nas-known-0')).toContainText('192.168.1.30');await id(page,'nas-known-0').click();await expect(id(page,'nas-item-0')).toHaveText('SampleDisk');
  await id(page,'nas-change').click();await id(page,'nas-share').click();await expect(id(page,'nas-share-user')).toHaveValue('viewer');await expect(id(page,'nas-share-password')).toHaveValue('');await expect(id(page,'nas-share-remember')).toHaveText('记住登录：开');await id(page,'nas-share-connect').click();await expect(id(page,'nas-item-0')).toHaveText('SampleDisk');
  await id(page,'nas-change').click();await id(page,'nas-forget').click();await id(page,'nas-share').click();await expect(id(page,'nas-share-address')).toBeFocused();await expect(id(page,'nas-share-user')).toHaveValue('');expect(errors).toEqual([]);
+});
+/** ADR-128, as seen on a Tizen 10 TV: a start position is taken only from an address, tells neither time nor length before it plays, and the drive is a made-up one. */
+async function likeTheTv(page:Page,plugged=true){
+ await page.evaluate(({plugged,film,dts})=>{
+  const g=globalThis as unknown as {webapis:{avplay:Record<string,(...a:never[])=>unknown>};mediaFixture:{tick(ms:number):void};nasSought:number;nasPlug(on:boolean):void;nasPaths:string[];tizen:Record<string,unknown>},a=g.webapis.avplay as unknown as Record<string,(...x:unknown[])=>unknown>,real={...a};
+  let ahead=0,waiting=false,local=false,on=plugged;g.nasSought=0;g.nasPaths=[];g.nasPlug=v=>{on=v;};
+  a.open=url=>{ahead=0;waiting=false;local=String(url).startsWith('/');if(local||String(url).startsWith('http://127.0.0.1:4032'))g.nasPaths.push(String(url));real.open!(local?'http://127.0.0.1:40324/'+'a'.repeat(32)+'/manifest.mpd':url);};
+  a.setStreamingProperty=(_name,value)=>{ahead=Number(value);};
+  a.prepareAsync=(ok,no)=>real.prepareAsync!(()=>{if(ahead&&local){(no as (e:unknown)=>void)({name:'InvalidAccessError'});return;}waiting=!!ahead;(ok as ()=>void)();},no);
+  a.getState=()=>waiting?'IDLE':real.getState!();a.getDuration=()=>waiting?0:real.getDuration!();
+  a.play=()=>{const at=ahead;waiting=false;ahead=0;real.play!();if(at)g.mediaFixture.tick(at);};a.close=()=>{waiting=false;real.close!();};a.seekTo=(...x)=>{g.nasSought++;return real.seekTo!(...x);};
+  const bytes=(b64:string)=>Uint8Array.from(atob(b64),c=>c.charCodeAt(0)),drive:Record<string,unknown>={removable_sda1:{'电影.mp4':new Uint8Array(1),'电影.zh.srt':new TextEncoder().encode('1\n00:09:55,000 --> 00:10:50,000\n旁边的字幕\n'),'老片.mkv':bytes(dts),'第1集.mkv':bytes(film)}};
+  const at=(path:string)=>{let node:unknown=drive;for(const part of path.split('/'))node=(node as Record<string,unknown>)?.[part];if(!on||!node)throw new Error('NotFoundError');return node;};
+  g.tizen.filesystem={listStorages:(done:(s:unknown[])=>void)=>done(on?[{label:'removable_sda1',type:'EXTERNAL',state:'MOUNTED'}]:[]),listDirectory(path:string,done:(n:string[])=>void,failed:()=>void){try{done(Object.keys(at(path) as object));}catch{failed();}},isDirectory:(path:string)=>!(at(path) instanceof Uint8Array),toURI:(path:string)=>'file:///opt/media/USBDriveA1'+path.slice('removable_sda1'.length),
+   openFile(path:string){const data=at(path) as Uint8Array;let place=0;return{seek:(n:number,whence:string)=>place=whence==='END'?data.length:n,readData:(n:number)=>data.slice(place,place+=n),close(){}};}};
+ },{plugged,film:MKV.toString('base64'),dts:Buffer.from([...element([0x1a,0x45,0xdf,0xa3],[1]),...element([0x18,0x53,0x80,0x67],element([0x16,0x54,0xae,0x6b],entry(1,2,'A_DTS','')))]).toString('base64')});
+}
+const inFront=(page:Page,app:boolean)=>page.evaluate(app=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>!app});document.dispatchEvent(new Event('visibilitychange'));},app);
+const paths=(page:Page)=>page.evaluate(()=>(globalThis as unknown as {nasPaths:string[]}).nasPaths),out=async(page:Page)=>{for(let i=0;i<4&&await id(page,'nas-toggle').count();i++){await page.keyboard.press('Escape');await page.waitForTimeout(150);}};
+const press=(page:Page,name:string)=>page.evaluate(name=>(document.querySelector(`[data-focus-id=${name}]`) as HTMLButtonElement).click(),name);
+test('ADR-128 a USB drive opens from 我的 NAS without any NAS, plays with the subtitle file beside the video, continues, and leaves with Back',async({page})=>{
+ const {errors}=await nas(page);await likeTheTv(page,false);await id(page,'nav-nas').click();await expect(id(page,'nas-find')).toBeFocused();await expect(id(page,'nas-usb')).toBeHidden();
+ await page.evaluate(()=>(globalThis as unknown as {nasPlug(on:boolean):void}).nasPlug(true));await expect(id(page,'nas-usb')).toBeVisible({timeout:6000});await expect(id(page,'nas-find')).toBeFocused();
+ await page.keyboard.press('ArrowLeft');await expect(id(page,'nas-usb')).toBeFocused();await page.keyboard.press('Enter');await expect(page.locator('.tv-nas h1')).toHaveText('U 盘');await expect(page.locator('.tv-nas-name')).toHaveText(['第1集','电影','老片'].sort(new Intl.Collator(['zh-CN','en'],{numeric:true}).compare));
+ const film=page.locator('[data-focus-id^=nas-item-]').filter({hasText:'电影'});await film.click();await playing(page);expect(await paths(page)).toEqual(['/opt/media/USBDriveA1/电影.mp4']);await tick(page,600000);await expect(page.locator('.nas-subs')).toContainText('旁边的字幕',{timeout:8000});
+ await out(page);await expect(film).toContainText('看到 10:0');await film.click();await playing(page);await expect.poll(async()=>(await snapshot(page)).time).toBeGreaterThan(599000);expect(await paths(page)).toHaveLength(2); // straight on, not first refused and then through the app
+ await out(page);await expect(film).toBeFocused();await page.keyboard.press('Escape');await expect(page.locator('.tv-nas h1')).toHaveText('我的 NAS');await expect(id(page,'nas-find')).toBeVisible();
+ await page.evaluate(()=>(globalThis as unknown as {nasPlug(on:boolean):void}).nasPlug(false));await expect(id(page,'nas-usb')).toBeHidden({timeout:6000});expect(errors).toEqual([]);
+});
+test('ADR-128 a half-watched USB video stays in 继续观看 beside those of the NAS, and says so when the drive is gone',async({page})=>{
+ const {errors}=await nas(page);await likeTheTv(page);await find(page);await expect(id(page,'nas-usb')).toBeVisible({timeout:6000});await id(page,'nas-usb').click();await page.locator('.tv-nas-video').filter({hasText:'电影'}).click();await playing(page);await tick(page,600000);await page.waitForTimeout(400);await out(page);
+ await id(page,'nas-home').click();await expect(page.locator('.tv-nas h1')).toHaveText('我的 NAS');await expect(id(page,'nas-recent-0')).toContainText('电影');await expect(page.locator('.tv-nas-item')).toHaveText(['示例剧集']);
+ await page.evaluate(()=>(globalThis as unknown as {nasPlug(on:boolean):void}).nasPlug(false));await id(page,'nas-recent-0').click();await expect(page.locator('.tv-nas .tv-status')).toHaveText('这个视频在 U 盘里，请先插上 U 盘');
+ await page.evaluate(()=>(globalThis as unknown as {nasPlug(on:boolean):void}).nasPlug(true));await id(page,'nas-recent-0').click();await playing(page);await expect(page.locator('.tv-player-status')).toContainText('已从 10:0');expect(errors).toEqual([]);
+});
+test('ADR-128 a USB film with DTS sound comes through the app, and a jump opens it anew instead of waiting in the TV’s own seek',async({page})=>{
+ const {errors}=await share(page);await likeTheTv(page);await id(page,'nav-nas').click();await expect(id(page,'nas-usb')).toBeVisible({timeout:6000});await id(page,'nas-usb').click();await page.locator('.tv-nas-video').filter({hasText:'老片'}).click();await playing(page);
+ expect(await paths(page)).toEqual([`http://127.0.0.1:40326/${'b'.repeat(32)}/video.mkv`]);await tick(page,600000);await expect(id(page,'nas-toggle')).toBeEnabled();
+ await id(page,'player-timeline').focus();await page.keyboard.press('ArrowRight');await expect.poll(async()=>(await paths(page)).length).toBe(2);await playing(page);await expect.poll(async()=>(await snapshot(page)).time).toBeGreaterThan(609000);
+ expect(await page.evaluate(()=>(globalThis as unknown as {nasSought:number}).nasSought)).toBe(0);expect(errors).toEqual([]);
+});
+test('ADR-128 something else in front, such as the TV’s page for a new drive: the video goes on from the same place; left paused, it stays paused and can be moved',async({page})=>{
+ const {errors}=await nas(page);await likeTheTv(page,false);await find(page);await page.keyboard.press('Enter');await expect(page.locator('.tv-nas-name').first()).toHaveText('第1集');await page.keyboard.press('Enter');await playing(page);await tick(page,600000);await page.waitForTimeout(400);
+ const state=async()=>(await snapshot(page)).state,time=page.locator('.tv-player-time');await inFront(page,false);await expect.poll(state).toBe('NONE');await page.waitForTimeout(400);expect(await opened(page)).toEqual(['v1.mkv']);
+ await inFront(page,true);await playing(page);await expect(page.locator('.tv-player-title')).toHaveText('第1集');await expect.poll(async()=>(await snapshot(page)).time).toBeGreaterThan(599000);await expect(id(page,'nas-toggle')).toBeEnabled();
+ await press(page,'nas-toggle');await expect.poll(state).toBe('PAUSED');await inFront(page,false);await expect.poll(state).toBe('NONE');await inFront(page,true);await expect(time).toContainText('10:0');await expect(time).toContainText('/ 1:00:00');await expect(id(page,'nas-toggle')).toBeEnabled();await expect(id(page,'nas-toggle')).toHaveAttribute('aria-label','继续');
+ await id(page,'player-timeline').focus();await page.keyboard.press('ArrowRight');await expect(time).toContainText('10:1');await expect(id(page,'nas-toggle')).toBeEnabled();expect(await state()).not.toBe('PLAYING');await press(page,'nas-toggle');await playing(page);await expect.poll(async()=>(await snapshot(page)).time).toBeGreaterThan(609000);
+ await out(page);await expect(id(page,'nas-item-0')).toBeVisible();await expect(page.locator('.tv-nas-detail').first()).toContainText('看到 10:1');expect(errors).toEqual([]);
+});
+test('ADR-128 the time never drops to 0:00 while a video opens again: not on coming back, not on 继续观看; 从头播放 does show the start',async({page})=>{
+ const {errors}=await nas(page);await likeTheTv(page);await find(page);await expect(id(page,'nas-usb')).toBeVisible({timeout:6000});await id(page,'nas-usb').click();await page.locator('.tv-nas-video').filter({hasText:'电影'}).click();await playing(page);await tick(page,600000);await page.waitForTimeout(400);
+ const watch=()=>page.evaluate(()=>{const g=globalThis as unknown as {times:string[]};g.times=[];new MutationObserver(()=>{const text=document.querySelector('.tv-player-time')?.textContent;if(text&&g.times.at(-1)!==text)g.times.push(text);}).observe(document.body,{subtree:true,childList:true,characterData:true});}),times=()=>page.evaluate(()=>(globalThis as unknown as {times:string[]}).times);
+ await watch();await inFront(page,false);await expect.poll(async()=>(await snapshot(page)).state).toBe('NONE');await inFront(page,true);await playing(page);await tick(page,601000);await expect.poll(async()=>(await times()).at(-1)).toMatch(/^10:0/);for(const text of await times())expect(text).toMatch(/^10:0\d \/ 1:00:00$/);
+ await expect(id(page,'nas-restart')).toBeEnabled();await press(page,'nas-restart');await expect(page.locator('.tv-player-time')).toContainText(/^0:0\d /);await out(page);
+ await id(page,'nas-home').click();await page.locator('.tv-nas-item').filter({hasText:'示例剧集'}).click();await expect(page.locator('.tv-nas-name').first()).toHaveText('第1集');await id(page,'nas-item-0').click();await playing(page);await tick(page,600000);await page.waitForTimeout(400);await out(page);
+ await watch();await id(page,'nas-item-0').click();await playing(page);await expect.poll(async()=>(await times()).length).toBeGreaterThan(0);await page.waitForTimeout(400);for(const text of await times())expect(text).toMatch(/^10:0\d \/ 1:00:00$/);expect(errors).toEqual([]);
+});
+test('ADR-128 a file whose length is not known yet opens with the place it goes on from, never with 0:00',async({page})=>{
+ const {errors}=await nas(page);await likeTheTv(page);await find(page);await expect(id(page,'nas-usb')).toBeVisible({timeout:6000});await id(page,'nas-usb').click();const film=page.locator('.tv-nas-video').filter({hasText:'电影'});await film.click();await playing(page);await tick(page,600000);await page.waitForTimeout(400);await out(page);
+ await page.evaluate(()=>{const g=globalThis as unknown as {times:string[]};g.times=[];new MutationObserver(()=>{const text=document.querySelector('.tv-player-time')?.textContent;if(text&&g.times.at(-1)!==text)g.times.push(text);}).observe(document.body,{subtree:true,childList:true,characterData:true});});
+ await film.first().click();await playing(page);await expect(page.locator('.tv-player-time')).toHaveText(/^10:0\d \/ 1:00:00$/);const times=await page.evaluate(()=>(globalThis as unknown as {times:string[]}).times);expect(times[0]).toBe('10:00');for(const text of times)expect(text).toMatch(/^10:0\d( \/ 1:00:00)?$/);expect(errors).toEqual([]);
+});
+test('ADR-128 the account is confirmed anew once a video that outlasted another app is left',async({page})=>{
+ let checks=0;page.on('request',r=>{if(r.url().endsWith('identity/probe.js'))checks++;});const {errors}=await nas(page,{down:false},true);await likeTheTv(page,false);await find(page);await page.keyboard.press('Enter');await expect(page.locator('.tv-nas-name').first()).toHaveText('第1集');await page.keyboard.press('Enter');await playing(page);const before=checks;
+ await inFront(page,false);await expect.poll(async()=>(await snapshot(page)).state).toBe('NONE');await inFront(page,true);await playing(page);expect(checks).toBe(before);
+ await out(page);await expect(page.locator('#feedback')).toHaveText('账号身份已重新确认');expect(checks).toBeGreaterThan(before);await expect(page.locator('.tv-nas-name').first()).toHaveText('第1集');await expect(id(page,'nas-item-0')).toBeFocused();
+ await out(page);await inFront(page,false);await inFront(page,true);await expect(id(page,'nas-item-0')).toBeVisible();expect(errors).toEqual([]);
 });

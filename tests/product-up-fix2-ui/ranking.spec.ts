@@ -16,8 +16,9 @@ async function routes(page:Page,signed='normal',anonymous='normal'){
 }
 const sent=(page:Page)=>page.evaluate(()=>(window as unknown as {sent:string[]}).sent);
 const ranking=(page:Page)=>page.locator('.tv-shelf').filter({has:page.locator('h2',{hasText:/^排行榜$/})});
-async function signedIn(page:Page,variant='normal'){
+async function signedIn(page:Page,variant='normal',hold?:()=>Promise<void>){
  const c=await routes(page,variant);const f=await librarySetup(page);
+ if(hold)for(const lane of ['recommend','public-read'])await page.route(`**/${lane}/probe.js`,async r=>{await hold();await r.fallback();});
  await expect(page.locator('#overlays section.tv-launch')).toBeVisible();await page.locator('[data-focus-id=launch-account-bili_101]').click();await expect(page.locator('#overlays section.tv-launch')).toHaveCount(0);
  return {...c,errors:f.errors};
 }
@@ -40,6 +41,16 @@ test('ADR-117 signed in, a refused 排行榜 names the code and 重试 in the pa
  expect(c.publicReads()).toBe(1);
  await page.locator('[data-focus-id=shelf-retry-ranking]').click();await expect(row.locator('.tv-shelf-status')).toContainText('风控 -352');
  await expect(page.locator('[data-focus-id=shelf-retry-ranking]')).toBeVisible();expect(c.publicReads()).toBe(1);expect(c.errors).toEqual([]);
+});
+test('ADR-117 signed in, a category opened while the home rows still load is not cancelled by them, and the rows go on after Back',async({page})=>{
+ // One account lane: 为你推荐 never ends until the category is open, and the category takes a while itself.
+ let opened!:()=>void;const open=new Promise<void>(done=>{opened=done;});
+ const {errors}=await signedIn(page,'normal',async()=>{await open;await page.waitForTimeout(700);});
+ await page.locator('[data-focus-id=shelf-category-1005]').focus();await page.keyboard.press('Enter');opened();
+ const cards=page.locator('#pages [data-focus-id^=home-card-]');await expect(cards.first()).toContainText('会话分区 1');await expect(page.locator('.tv-home>.tv-status')).toContainText('分区排行榜');
+ await page.keyboard.press('Escape');await expect(page.locator('[data-focus-id=shelf-category-1005]')).toBeFocused();
+ await expect(page.locator('[data-focus-id^=shelf-recommend-]').first()).toBeAttached();await expect(ranking(page).locator('.tv-card').first()).toContainText('会话排行 1');
+ for(const status of await page.locator('.tv-shelf-status').allTextContents())expect(status).toBe('');expect(errors).toEqual([]);
 });
 test('ADR-117 as a guest, 排行榜 is read anonymously after 热门 and a refusal suggests signing in',async({page})=>{
  const c=await routes(page,'normal','api');const errors=await mediaSetup(page,false);

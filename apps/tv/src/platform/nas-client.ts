@@ -1,9 +1,11 @@
 import { DomainError } from '../../../../packages/contracts/src/index.ts';
-import { isShare, lanHosts, nasBases, nasBrowseBody, nasDescriptionUrl, nasUrl, parseNasDescription, parseNasListing, sortNasEntries, NAS_BROWSE_ACTION, NAS_XML_LIMIT, type NasEntry, type NasServer, type NasVideo } from '../../../../packages/contracts/src/nas.ts';
+import { isShare, isUsb, lanHosts, nasBases, nasBrowseBody, nasDescriptionUrl, nasUrl, parseNasDescription, parseNasListing, sortNasEntries, NAS_BROWSE_ACTION, NAS_XML_LIMIT, type NasEntry, type NasServer, type NasVideo } from '../../../../packages/contracts/src/nas.ts';
 import { nasShare } from './nas-share.ts';
+import { usb } from './usb.ts';
+import { subtitleFile, type SubtitleFile } from '../../../../packages/media/src/subtitle-file.ts';
 import { MatroskaSubtitles } from '../../../../packages/media/src/matroska-subtitles.ts';
 import { matroskaTracks, type MatroskaTrack } from '../../../../packages/media/src/matroska-tracks.ts';
-const PROBE_MS = 1500, READ_MS = 20000, PARALLEL = 64, PAGE = 500, MAX_ENTRIES = 2000, HEAD = 262144;
+const PROBE_MS = 1500, READ_MS = 20000, PARALLEL = 64, PAGE = 500, MAX_ENTRIES = 2000, HEAD = 262144, WORDS_LIMIT = 4194304;
 /** One bounded read from the viewer's own network: no cookies, no redirects, no referrer. */
 async function read(address: string, signal: AbortSignal, budgetMs: number, init: RequestInit = {}): Promise<string> { return new TextDecoder().decode(await readBytes(address, signal, budgetMs, NAS_XML_LIMIT, false, init)); }
 /** `head`: the limit is where reading stops, not an error; a server that ignores Range is cut off there too. */
@@ -26,16 +28,26 @@ export async function fetchBytes(url: string, signal: AbortSignal, budgetMs: num
   finally { clearTimeout(timer); signal.removeEventListener('abort', abort); }
 }
 /** Names of the audio and subtitle tracks of an MKV file; other formats tell AVPlay their languages. Nothing when it cannot be read. */
-export async function nasTracks(video: NasVideo, signal: AbortSignal): Promise<MatroskaTrack[]> {
+export async function nasTracks(video: NasVideo, signal: AbortSignal, relayed = false): Promise<MatroskaTrack[]> {
   if (video.format !== 'MKV') return [];
-  try { return matroskaTracks(video.url.startsWith('smb:') ? await nasShare().head(video.url, signal) : await readBytes(video.url, signal, READ_MS / 2, HEAD, true, { headers: { Range: `bytes=0-${HEAD - 1}` } })); } catch { return []; }
+  try { return matroskaTracks(video.url.startsWith('smb:') || relayed ? await nasShare().head(video.url, signal) : video.url.startsWith('usb:') ? await usb().read(video.url, 0, HEAD) : await readBytes(video.url, signal, READ_MS / 2, HEAD, true, { headers: { Range: `bytes=0-${HEAD - 1}` } })); } catch { return []; }
 }
 /** ADR-125: the subtitles of an MKV that the TV's player cannot show; they are read from the file piece by piece. */
 export async function nasSubtitles(video: NasVideo, signal: AbortSignal): Promise<MatroskaSubtitles | undefined> {
   if (video.format !== 'MKV') return undefined;
   // Every request to a media server costs a round trip, so it reads over the pictures; a share answers small reads quickly.
-  return video.url.startsWith('smb:') ? MatroskaSubtitles.open((at, length) => nasShare().read(video.url, at, length, signal))
+  return !video.url.startsWith('http:') ? MatroskaSubtitles.open((at, length) => part(video.url, at, length, signal))
     : MatroskaSubtitles.open((at, length) => readBytes(video.url, signal, READ_MS, length, true, { headers: { Range: `bytes=${at}-${at + length - 1}` } }, at > 0), HEAD, HEAD);
+}
+const part = (url: string, at: number, length: number, signal: AbortSignal) => url.startsWith('usb:') ? usb().read(url, at, length) : nasShare().read(url, at, length, signal);
+/** ADR-128: the subtitle files that lie beside a video; one that cannot be read is left out. */
+export async function besideSubtitles(video: NasVideo, signal: AbortSignal): Promise<SubtitleFile[]> {
+  const found: SubtitleFile[] = [];
+  for (const { url, name } of video.beside ?? []) try {
+    const file = subtitleFile(await part(url, 0, WORDS_LIMIT, signal), name, /\b(cht|tc|big5|zh-?(tw|hk|hant))\b|繁/i.test(name));
+    if (file) { const language = /(?:^|[ ._-])([a-z]{2,3})$/i.exec(name)?.[1]?.toLowerCase() ?? ''; found.push({ ...file, track: { ...file.track, language } }); }
+  } catch { if (signal.aborted) break; }
+  return found;
 }
 async function describe(base: string, signal: AbortSignal, budgetMs: number): Promise<NasServer> { return parseNasDescription(await read(nasDescriptionUrl(base), signal, budgetMs), base); }
 /** The first service that answers at a typed address; the ports are asked in preference order. */
@@ -58,6 +70,7 @@ export async function findNas(address: string, signal: AbortSignal, progress: (p
   return [...found.values()];
 }
 export async function listNas(server: NasServer, id: string, signal: AbortSignal, progress?: (read: number, total: number) => void): Promise<NasEntry[]> {
+  if (isUsb(server)) return sortNasEntries(await usb().list(server, id));
   if (isShare(server)) return sortNasEntries(await nasShare().list(server, id, signal));
   const entries: NasEntry[] = [];
   // shortcut: the first 2000 rows of one folder, add a search box if a flat folder ever holds more.

@@ -181,7 +181,7 @@ export function productHome(owner: ResourceOwner, shell: TvShell, services: Home
     // Shelves landing (ADR-091): the existing continuous grid becomes the “查看更多” page.
     let gridMode = memory.mode === 'grid', returnTo = '';
     const openGrid = (source: HomeSource, from: string) => { if (owner.signal.aborted) return; returnTo = from; memory.source = { ...source, page: 1 }; memory.mode = 'grid'; gridMode = true; showMode(); const tab = sourceButtons.find(b => b.dataset.focusId === 'source-' + source.kind); tab?.focus(); void read(false, true).then(() => { if (gridMode && document.activeElement === tab) grid.querySelector<HTMLElement>('[data-focus-id]')?.focus(); }); };
-    const shelves = homeShelves(owner, services, () => wireTools(), actions, openGrid, () => continuing?.first());
+    const shelves = homeShelves(owner, services, () => wireTools(), actions, openGrid, () => continuing?.first(), () => gridMode);
     const random = productButton('home-random', '随机播放', () => { if (owner.signal.aborted) return; const cards = shelves.cards(); if (cards.length) services.playRandom?.(cards); else services.feedback.textContent = '视频还在加载，请稍后再试'; });
     random.className = 'tv-home-random'; random.dataset.focusRow = ''; random.dataset.left = 'nav-home'; random.dataset.right = 'home-random';
     // ADR-116: with a snapshot on screen, the page opens on its first card instead of the rail.
@@ -189,7 +189,7 @@ export function productHome(owner: ResourceOwner, shell: TvShell, services: Home
     const shelfArea = document.createElement('div'); shelfArea.className = 'tv-shelf-area';
     shelfArea.append(...(continuing ? [continuing.node] : []), shelves.node);
     function showMode(): void { shelfArea.hidden = gridMode; random.hidden = gridMode; for (const part of [tools, status, grid, paging]) part.hidden = !gridMode; }
-    frameBack.set(node, () => { if (!gridMode) return false; gridMode = false; memory.mode = 'shelves'; readAbort?.abort(); showMode(); (node.querySelector<HTMLElement>(`[data-focus-id="${returnTo}"]`) ?? node.querySelector<HTMLElement>(`[data-focus-id="${shelves.first() ?? ''}"]`))?.focus(); return true; });
+    frameBack.set(node, () => { if (!gridMode) return false; gridMode = false; memory.mode = 'shelves'; readAbort?.abort(); showMode(); shelves.resume(); (node.querySelector<HTMLElement>(`[data-focus-id="${returnTo}"]`) ?? node.querySelector<HTMLElement>(`[data-focus-id="${shelves.first() ?? ''}"]`))?.focus(); return true; });
     const head = document.createElement('div'); head.className = 'tv-home-head'; head.append(title, random);
     node.append(head, shelfArea, tools, status, grid, paging);
     showMode();

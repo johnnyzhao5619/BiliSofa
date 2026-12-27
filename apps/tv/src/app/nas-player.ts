@@ -1,5 +1,5 @@
 import { DomainError } from '../../../../packages/contracts/src/index.ts';
-import type { NasVideo } from '../../../../packages/contracts/src/nas.ts';
+import type { NasServer, NasVideo } from '../../../../packages/contracts/src/nas.ts';
 import type { MediaFailure } from '../../../../packages/contracts/src/media-failure.ts';
 import { VOD_RATES, type VodRate } from '../../../../packages/contracts/src/vod-catalog.ts';
 import type { MatroskaSubtitles, SubtitleTrack } from '../../../../packages/media/src/matroska-subtitles.ts';
@@ -14,7 +14,8 @@ import { SeekGesture } from '../../../../packages/media/src/seek-acceleration.ts
 import type { AvplayBackend, FileTrack, TrackType } from '../platform/avplay.ts';
 import { MAX_SHIFT_MS, type CaptionSize, type NasStore } from '../platform/nas-store.ts';
 import { nasShare } from '../platform/nas-share.ts';
-import { nasSubtitles, nasTracks } from '../platform/nas-client.ts';
+import { besideSubtitles, nasSubtitles, nasTracks } from '../platform/nas-client.ts';
+import { usb } from '../platform/usb.ts';
 import { findSubtitles, loadSubtitle } from '../platform/online-subtitles.ts';
 import { createNasPlayer } from '../platform/samsung.ts';
 import { clockTime } from '../ui/content-card.ts';
@@ -36,18 +37,22 @@ export interface NasRun {
   readonly list?: { readonly folder: string; readonly videos: readonly NasVideo[]; at(): number; choose(index: number): NasVideo };
 }
 /** `from`: where the first video starts, when the viewer already chose; later ones follow the setting. */
-export interface NasPlayerServices { from?: number | undefined; store: NasStore; diagnostics: AppDiagnostics; jumpSeconds: number; closed?(): void; }
+export interface NasPlayerServices { from?: number | undefined; store: NasStore; device: NasServer; diagnostics: AppDiagnostics; jumpSeconds: number; closed?(): void; }
 const AUTO_SEEK_MS = 1200, SKIP_MS = 4000, MAX_SKIPS = 3;
 const AUDIO_ICON = 'M11 5 6 9H2v6h4l5 4zM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12';
 const LIST_ICON = 'M4 6h.01M8 6h12M4 12h.01M8 12h12M4 18h.01M8 18h12', SIZES: readonly CaptionSize[] = ['small', 'medium', 'large'], SIZE_NAMES = { small: '小', medium: '中', large: '大' }, SIZE_SCALE = { small: 0.8, medium: 1, large: 1.3 };
 const OWN_KINDS = { ass: 'ASS', text: '', pgs: '图形', vobsub: '图形' }, CHINESE = /[中简繁]|\b(?:chs|cht|sc|tc|gb|big5)\b/i;
 const SHIFT_MS = 500, READING = '正在读取字幕，请稍后再打开', LOADING = '正在下载字幕';
 const SILENT = /^(?:a_)?(dts|dca|true-?hd|mlp)/i;
-export function failureText(failure: MediaFailure | undefined): string {
+/** ADR-128: whether the TV's player opens files on a USB drive by itself. Samsung does not say so; once it refuses one, the rest of this run goes through the app. */
+let usbDirect = true;
+/** The player on the screen, for when the TV puts something else in front, such as its own page for a drive just plugged in. */
+export const onScreen: { player?: { leave(): void; back(): void }; closed?: () => void } = {};
+export function failureText(failure: MediaFailure | undefined, place = 'NAS'): string {
   if (failure?.reason === 'unsupported') return '电视不支持这个视频的格式';
   if (failure?.reason === 'login' || failure?.reason === 'permission') return '没有权限打开这个文件，请检查网络共享的用户名和密码';
-  if (failure?.reason === 'timeout') return 'NAS 长时间没有响应';
-  return '没能播放：NAS 连接中断，或电视不支持这个格式';
+  if (failure?.reason === 'timeout') return `${place} 长时间没有响应`;
+  return `没能播放：${place} 连接中断，或电视不支持这个格式`;
 }
 /** A track as the viewer reads it: the file's own name for it, when the file has one. */
 export type NamedTrack = FileTrack & { name?: string };
@@ -72,50 +77,70 @@ export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, serv
     const panel = document.createElement('section'), title = document.createElement('h2'), timeline = document.createElement('p'), status = document.createElement('p'), controls = document.createElement('div'), content = document.createElement('div'), caption = document.createElement('p');
     panel.className = 'media-panel vod-panel'; timeline.setAttribute('role', 'timer'); status.setAttribute('role', 'status'); caption.className = 'nas-caption'; caption.hidden = true;
     let video = first, session: MediaSession | undefined, backend: AvplayBackend | undefined;
-    let busy = true, blocked = false, automatic = true, subtitles = true, rateNow: VodRate = 1, header: MatroskaTrack[] = [], fill = false, failed = false, wokeUp = false, reached = 0, skips = 0, note = '', terminal = '', silent = '', tracksRead = false, fileRead = false, savedAt = 0, choices = 0, shift = 0;
+    let busy = true, blocked = false, automatic = true, subtitles = true, rateNow: VodRate = 1, header: MatroskaTrack[] = [], fill = false, failed = false, wokeUp = false, relayed = false, reached = 0, skips = 0, note = '', terminal = '', silent = '', tracksRead = false, fileRead = false, savedAt = 0, choices = 0, shift = 0, kept = 0, known = 0;
+    /** `away`: until the app is in front again. `cut`: what was stopped for that. `held`: opened paused and not played yet. `begun`: the open video has told its time. */
+    let away: Promise<void> | undefined, arrive = () => {}, cut: { paused: boolean; shift: number } | undefined, held = false, begun = false;
     /** The viewer's track choice goes on to the next episode: same language, else same place in the list. */
     const wantedTracks: Partial<Record<TrackType, { language: string; name: string; position: number }>> = {};
     /** The file's own subtitles: read ahead by `feed`, drawn by `view`. `texts` ends every read of this file. */
-    const view = new SubtitleView(), clock = new OverlayMotionClock(); let texts = new AbortController(), file: MatroskaSubtitles | undefined, own: SubtitleTrack | undefined, feed: SubtitleFeed | undefined, online: SubtitleFile | undefined;
-    const show = (track: SubtitleTrack | undefined) => { choices++; if (track !== own) shift = 0; feed?.close(); own = track; const source = track && track === online?.track ? online : file; feed = track && source && new SubtitleFeed(source, track); view.clear(); };
+    const view = new SubtitleView(), clock = new OverlayMotionClock(); let texts = new AbortController(), file: MatroskaSubtitles | undefined, own: SubtitleTrack | undefined, feed: SubtitleFeed | undefined, online: SubtitleFile | undefined, beside: SubtitleFile[] = [];
+    const show = (track: SubtitleTrack | undefined) => { choices++; if (track !== own) shift = 0; feed?.close(); own = track; const source = [online, ...beside].find(b => track && b?.track === track) ?? file; feed = track && source && new SubtitleFeed(source, track); view.clear(); };
     let captionTimer: ReturnType<typeof setTimeout> | undefined, skipTimer: ReturnType<typeof setTimeout> | undefined, autoSeek: ReturnType<typeof setTimeout> | undefined;
-    const media = () => session?.snapshot(), length = () => media()?.durationMs || 0;
+    const media = () => session?.snapshot(), length = () => media()?.durationMs || (held ? known : 0), place = () => video.url.startsWith('usb:') ? 'U 盘' : 'NAS';
     const ready = () => { const s = media(); return !busy && !terminal && !!s && !s.seeking && ['playing', 'paused'].includes(s.state); };
-    const preview = new SeekPreview(length, () => media()?.timeMs ?? 0), gesture = new SeekGesture(AUTO_SEEK_MS), stepMs = () => gesture.next(services.jumpSeconds * 1000);
+    /** A video tells no time before it plays: until then it stands where it was opened. One opened paused has no length either, and a jump opens it anew. */
+    const position = () => media()?.timeMs || (begun ? 0 : reached);
+    const preview = new SeekPreview(length, position), gesture = new SeekGesture(AUTO_SEEK_MS), stepMs = () => gesture.next(services.jumpSeconds * 1000);
     const disarm = () => { clearTimeout(autoSeek); autoSeek = undefined; gesture.reset(); };
     const clearCaption = () => { clearTimeout(captionTimer); caption.hidden = true; caption.textContent = ''; };
-    const quiet = () => { texts.abort(); show(undefined); file = online = undefined; clearTimeout(skipTimer); disarm(); preview.cancel(); clearCaption(); };
-    const jump = (ms: number) => { clearCaption(); void session?.seek(ms).catch(() => {}); };
+    const quiet = () => { texts.abort(); show(undefined); file = online = undefined; beside = []; clearTimeout(skipTimer); disarm(); preview.cancel(); clearCaption(); };
+    const jump = (ms: number) => { clearCaption(); if (held) { const moved = moves(); void open(video, ms, true); kept = moved; return; } void session?.seek(ms).catch(() => {}); };
     const commit = () => { disarm(); if (preview.targetMs !== undefined && ready()) void preview.confirm(async ms => { jump(ms); }); else preview.cancel(); update(); };
     const move = (delta: number) => { if (!ready() || !length()) return false; preview.move(delta); clearTimeout(autoSeek); autoSeek = setTimeout(commit, AUTO_SEEK_MS); update(); return true; };
+    /** How far the viewer moved the subtitles; an online one keeps that itself. */
+    const moves = () => own && own === online?.track ? 0 : kept || shift;
+    const resumeAt = () => run.resume && store.view().resume !== 'start' ? store.progress(video).at : 0;
     /** One decoder at a time: the next file opens only after the previous one confirmed it is closed. */
-    async function open(next: NasVideo, from?: number): Promise<void> {
-      busy = true; quiet(); terminal = ''; note = ''; silent = ''; tracksRead = fileRead = failed = false; if (next !== video) wokeUp = false; update();
+    async function open(next: NasVideo, from?: number, paused = false): Promise<void> {
+      busy = true; cut = undefined; kept = 0; begun = false; quiet(); terminal = ''; note = ''; silent = ''; tracksRead = fileRead = failed = false; if (next !== video) wokeUp = false; update();
       if (session && !(await session.close()).closed) { blocked = true; terminal = '上一个视频没有确认关闭，请重新打开应用'; update(); return; }
-      if (owner.signal.aborted) return;
-      texts = new AbortController(); video = next; savedAt = 0; header = []; backend = undefined;
-      const at = reached = from ?? (run.resume && store.view().resume !== 'start' ? store.progress(video).at : 0); if (at) note = `已从 ${clockTime(at / 1000)} 继续`;
+      await away; if (owner.signal.aborted) return;
+      texts = new AbortController(); if (next !== video) known = 0; video = next; savedAt = 0; header = []; backend = undefined; relayed = false;
+      const at = reached = from ?? resumeAt(); if (at) note = `已从 ${clockTime(at / 1000)} 继续`;
+      /** A media server's own address; a shared file, and a USB file the TV cannot open or whose DTS sound it cannot play, come through the app. */
+      const address = async (signal: AbortSignal): Promise<string> => {
+        if (next.url.startsWith('http:')) return next.url;
+        if (next.url.startsWith('usb:') && usbDirect && !(await nasTracks(next, signal)).some(track => /^A_DTS/.test(track.codec))) return usb().path(next.url);
+        relayed = true; return nasShare().play(next.url, signal);
+      };
       const current: MediaSession = new MediaSession({
-        run: (signal, start) => new Promise((resolve, reject) => { signal.addEventListener('abort', () => resolve(), { once: true });
-          if (!next.url.startsWith('smb:')) start({ url: next.url, kind: 'vod' }); else nasShare().play(next.url, signal).then(url => { if (!signal.aborted) start({ url, kind: 'vod' }); }, reject); }),
-        close: async () => { if (next.url.startsWith('smb:')) await nasShare().stop(); },
-      }, source => { backend = createNasPlayer(source.url); if (backend) backend.onSubtitle = showCaption; return backend; }, (outcome, closure, failure) => {
+        run: (signal, start) => new Promise((resolve, reject) => { signal.addEventListener('abort', () => resolve(), { once: true }); address(signal).then(url => { if (!signal.aborted) start({ url, kind: 'vod' }); }, reject); }),
+        close: async () => { usb().release(); if (relayed) await nasShare().stop(); },
+      }, source => { backend = createNasPlayer(source.url, relayed && next.url.startsWith('usb:')); if (backend) backend.onSubtitle = showCaption; return backend; }, (outcome, closure, failure) => {
         if (current !== session) return;
         diagnostics.add('media', !closure.closed ? 'close_unknown' : outcome === 'ended' ? 'ended' : 'failed'); if (failure) diagnostics.mediaFailure(failure);
         if (owner.signal.aborted) return;
         quiet(); let skipping = false;
         if (!closure.closed) { blocked = true; terminal = '播放器没有确认关闭，请重新打开应用'; }
         else if (outcome === 'ended') { terminal = '播放结束'; if (automatic) { void go(1, true); return; } }
-        else if (failure?.reason === 'timeout' && reached === at && !wokeUp) { wokeUp = true; void open(next, at).then(() => { note = 'NAS 硬盘可能正在唤醒，再试一次'; }); return; }
-        else if (failure?.reason !== 'unsupported' && Math.abs(reached - at) > 5000) { failed = true; terminal = `播放中断，NAS 可能断开了连接。按“重试”从 ${clockTime(reached / 1000)} 继续`; }
-        else { failed = true; terminal = failureText(failure); if (automatic && ++skips < MAX_SKIPS) { terminal += '，即将播放下一个'; skipping = true; skipTimer = setTimeout(() => { void go(1, true); }, SKIP_MS); } }
+        else if (next.url.startsWith('usb:') && !relayed && reached === at) { usbDirect = false; void open(next, at); return; }
+        else if (failure?.reason === 'timeout' && reached === at && !wokeUp) { wokeUp = true; void open(next, at).then(() => { note = `${place()} 硬盘可能正在唤醒，再试一次`; }); return; }
+        else if (failure?.reason !== 'unsupported' && Math.abs(reached - at) > 5000) { failed = true; terminal = `播放中断，${place()} 可能断开了连接。按“重试”从 ${clockTime(reached / 1000)} 继续`; }
+        else { usbDirect = true; /* the app's own way failed too: the file was at fault, not the TV */ failed = true; terminal = failureText(failure, place()); if (automatic && ++skips < MAX_SKIPS) { terminal += '，即将播放下一个'; skipping = true; skipTimer = setTimeout(() => { void go(1, true); }, SKIP_MS); } }
         update(); if (failed && !skipping) layer.reveal('nas-restart');
       }, 13000, seen => {
-        if (seen.timeMs > 0) reached = seen.timeMs; if (seen.timeMs > 5000) skips = 0;
-        if (run.resume && seen.durationMs && (seen.reason !== 'tick' || Math.abs(seen.timeMs - savedAt) >= 10000)) { savedAt = seen.timeMs; store.observe(next, seen.timeMs, seen.durationMs, run.list?.folder ?? ''); }
+        if (seen.timeMs > 0) { reached = seen.timeMs; begun ||= seen.reason === 'tick'; } if (seen.durationMs) known = seen.durationMs; if (seen.timeMs > 5000) skips = 0;
+        if (run.resume && seen.durationMs && (seen.reason !== 'tick' || Math.abs(seen.timeMs - savedAt) >= 10000)) { savedAt = seen.timeMs; store.observe(next, seen.timeMs, seen.durationMs, run.list?.folder ?? '', services.device); }
       });
-      session = current; busy = false; current.start(at, false, rateNow); update();
+      session = current; busy = false; held = paused; current.start(at, paused, rateNow); update();
     }
+    /** Another app must get the decoder; the player itself stays and goes on from the same place. */
+    function leave(): void {
+      if (away) return; away = new Promise(done => { arrive = done; }); const state = media()?.state; if (terminal || !session || state === 'closing' || state === 'closed') return; // an `open` on its way waits by itself
+      cut = { paused: state === 'paused' || held && state !== 'playing', shift: moves() }; begun = false; quiet(); void session.close(); update();
+    }
+    function back(): void { away = undefined; arrive(); goOn(); }
+    function goOn(): void { const was = cut; if (!was || away || busy || terminal || owner.signal.aborted) return; void open(video, reached, was.paused); kept = was.shift; }
     async function go(direction: 1 | -1, byItself = false): Promise<void> {
       if (busy || blocked || owner.signal.aborted) return;
       busy = true; clearTimeout(skipTimer); update();
@@ -124,9 +149,9 @@ export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, serv
       if (owner.signal.aborted) return;
       busy = false;
       if (next) { if (!byItself) skips = 0; await open(next); return; }
-      const text = failed ? '暂时读不到 NAS，请稍后再试' : direction < 0 ? '前面没有视频了' : '后面没有视频了';
+      const text = failed ? `暂时读不到 ${place()}，请稍后再试` : direction < 0 ? '前面没有视频了' : '后面没有视频了';
       if (byItself) terminal = failed ? text : '已全部播完'; else note = text;
-      update();
+      update(); goOn();
     }
     function showCaption(raw: string, durationMs: number): void {
       clearCaption(); const text = subtitleText(raw); if (!text || !subtitles || own || owner.signal.aborted) return;
@@ -134,7 +159,7 @@ export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, serv
     }
     const named = (type: TrackType) => nameTracks(backend?.fileTracks(type) ?? [], header, type);
     /** What the TV shows itself, then what only the app can show. */
-    const ownTracks = () => [...(file?.tracks ?? []).filter(t => t.kind !== 'text' || !named('TEXT').tracks.length), ...(online ? [online.track] : [])];
+    const ownTracks = () => [...(file?.tracks ?? []).filter(t => t.kind !== 'text' || !named('TEXT').tracks.length), ...beside.map(b => b.track), ...(online ? [online.track] : [])];
     /** The TV cannot move its own captions in time; for an MKV the app can read and draw the same track. */
     const shownByTv = () => Math.max(0, named('TEXT').tracks.findIndex(t => t.selected)); // unless told otherwise the TV shows the first
     const twin = (at: number) => { const texts = (file?.tracks ?? []).filter(t => t.kind === 'text'); return texts.length === named('TEXT').tracks.length ? texts[at] : undefined; };
@@ -142,10 +167,10 @@ export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, serv
     function retime(step: -1 | 0 | 1): void {
       const next = step && Math.max(-MAX_SHIFT_MS, Math.min(MAX_SHIFT_MS, shift + step * SHIFT_MS)); if (next === shift) return;
       if (!own) { const track = twin(shownByTv()); if (!track) return; clearCaption(); show(track); }
-      shift = next; const kept = own === online?.track && store.subtitle(video); if (kept) store.keepSubtitle(video, kept, shift); update();
+      shift = next; const chosen = own === online?.track && store.subtitle(video); if (chosen) store.keepSubtitle(video, chosen, shift); update();
     }
     function pick(type: TrackType): void {
-      const { tracks, hidden: missing } = named(type), more = type === 'TEXT' ? ownTracks() : [], hidden = Math.max(0, missing - more.length);
+      const { tracks, hidden: missing } = named(type), more = type === 'TEXT' ? ownTracks() : [], hidden = Math.max(0, missing - more.length + (type === 'TEXT' ? beside.length + (online ? 1 : 0) : 0));
       if (!tracks.length && !more.length && (type === 'AUDIO' || !fileRead)) { note = type === 'TEXT' ? READING : hidden ? '这个视频的声音是 DTS/TrueHD，电视放不出来' : '没有读到可切换的音轨'; update(); return; }
       shell.openModal('nas-tracks', child => {
         const node = document.createElement('section'), heading = document.createElement('h2'), grid = document.createElement('div'); node.className = 'vod-picker'; grid.className = 'vod-grid'; heading.textContent = type === 'TEXT' ? '字幕' : '音轨';
@@ -200,18 +225,19 @@ export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, serv
     }
     /** Once per file, after the picture runs: the names for the lists, then the viewer's usual tracks. */
     async function readTracks(current: NasVideo): Promise<void> {
-      const { signal } = texts, [read, found] = await Promise.all([nasTracks(current, owner.signal), nasSubtitles(current, signal).catch(() => undefined)]); if (owner.signal.aborted || signal.aborted || video !== current) return;
+      const { signal } = texts, [read, found, files] = await Promise.all([nasTracks(current, owner.signal, relayed), nasSubtitles(current, signal).catch(() => undefined), besideSubtitles(current, signal)]); if (owner.signal.aborted || signal.aborted || video !== current) return;
       if (!ready()) { tracksRead = false; return; } // a seek is running: ask again after it
-      header = read; file = found; fileRead = true; if (note === READING) note = ''; keepTracks();
-      const codecs = header.some(t => t.type === 'AUDIO') ? header.filter(t => t.type === 'AUDIO') : backend?.fileTracks('AUDIO') ?? []; // ADR-124: over a network share the app turns DTS in an MKV into AC-3 itself, so this list no longer shows it there.
-      const convertible = video.format === 'MKV' && !video.url.startsWith('smb:') && codecs.some(track => /^A_DTS/.test(track.codec));
+      header = read; file = found; beside = files; fileRead = true; if (note === READING) note = ''; keepTracks();
+      if (kept) { const track = own ?? twin(shownByTv()); if (track && !own) { clearCaption(); show(track); } if (track) shift = kept; kept = 0; }
+      const codecs = header.some(t => t.type === 'AUDIO') ? header.filter(t => t.type === 'AUDIO') : backend?.fileTracks('AUDIO') ?? []; // ADR-124: the app turns DTS in an MKV that comes through it into AC-3, so this list no longer shows it there.
+      const convertible = video.format === 'MKV' && !relayed && codecs.some(track => /^A_DTS/.test(track.codec));
       silent = codecs.length > 0 && codecs.every(track => SILENT.test(track.codec)) ? `这个视频的声音是 DTS/TrueHD，电视可能放不出声音${convertible ? '；从网络共享打开它就有声音' : ''}` : ''; update();
       usualOnline().catch(() => {}); // the film plays without them
     }
     function keepTracks(): void {
       for (const type of ['AUDIO', 'TEXT'] as const) {
         const wanted = wantedTracks[type], { tracks } = named(type), mine = type === 'TEXT' ? ownTracks() : [];
-        if (type === 'TEXT') { const choice = wanted ? sameTrack([...tracks, ...mine], wanted) : tracks.length ? undefined : usualSubtitle(mine), track = mine.find(t => t === choice); if (track) { if (subtitles) { clearCaption(); show(track); } continue; } }
+        if (type === 'TEXT') { const choice = wanted ? sameTrack([...tracks, ...mine], wanted) : beside.length ? usualSubtitle(beside.map(b => b.track)) : tracks.length ? undefined : usualSubtitle(mine), track = mine.find(t => t === choice); if (track) { if (subtitles) { clearCaption(); show(track); } continue; } }
         const track = wanted && sameTrack(tracks, wanted); if (track && !track.selected) backend?.selectTrack(type, track.index);
       }
     }
@@ -253,17 +279,18 @@ export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, serv
     });
     function update(): void {
       if (owner.signal.aborted) return;
-      const s = media(), available = ready(), playing = s?.state === 'playing';
+      const s = media(), available = ready(), playing = s?.state === 'playing'; if (playing) held = false;
       // DTS and TrueHD are the usual reason for a picture without sound: say it once the file tells its tracks.
       if (available && playing && !tracksRead && (s?.timeMs ?? 0) > 1500) { tracksRead = true; if (fill) backend?.setFill(true); void readTracks(video); }
       if (feed && s && !s.seeking && !busy && ['playing', 'paused'].includes(s.state)) view.show(feed.script, feed.at(Math.max(0, clock.frame({ source: video.url, timeMs: s.timeMs, durationMs: length(), playing, seeking: false, buffering: !!s.buffering, rate: s.acceptedRate ?? 1 }, performance.now()) - shift)), { aspect: file?.aspect ?? 0, fill, scale: SIZE_SCALE[store.view().caption] }); else view.clear();
       setText(title, video.title);
       setText(status, [terminal || (busy || !s || ['loading', 'preparing', 'ready', 'closing'].includes(s.state) ? '正在打开视频' : s.seeking ? '正在跳转' : s.buffering ? '正在缓冲' : ''), terminal ? '' : silent, note].filter(Boolean).join(' · '));
       for (const b of [previous, following]) setDisabled(b, busy || blocked);
-      for (const b of [toggle, audio, text]) setDisabled(b, !available);
+      // Pause stays reachable during a jump: Down from the bar would land on 上一个 and the next OK would change the video.
+      setDisabled(toggle, !available && !(s?.seeking && !busy && !terminal)); for (const b of [audio, text]) setDisabled(b, !available);
       setDisabled(rate, !playing || !available); setDisabled(picture, !available); setText(picture, `画面：${fill ? '铺满屏幕' : '原始比例'}`); setLabel(again, failed ? '重试' : '从头播放'); setDisabled(again, busy || blocked || !available && !terminal);
       setLabel(toggle, playing ? '暂停' : '继续'); setIcon(toggle, playing ? ICONS.pause : ICONS.play); setText(rate, `倍速：${s?.acceptedRate ?? 1}×`); setText(auto, `自动播放下一个：${automatic ? '开' : '关'}`);
-      presentation.update(s?.timeMs ?? 0, length() || video.durationMs, available && !!length(), run.label);
+      presentation.update(position(), length() || known || video.durationMs, available && !!length(), run.label);
       layer.update(!!playing, !available || preview.targetMs !== undefined || presentation.moreOpen);
       // Opening disables the controls: the focus waits on a usable one, then returns to where the viewer was (暂停 at first).
       const active = document.activeElement as HTMLButtonElement | null; if (panel.inert) return;
@@ -274,7 +301,7 @@ export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, serv
     document.body.classList.add('playing-media'); owner.add('nas-style', () => { document.body.classList.remove('playing-media'); services.closed?.(); });
     const stop = () => { void session?.close(); }; owner.signal.addEventListener('abort', stop, { once: true });
     owner.add('nas-session', async () => { owner.signal.removeEventListener('abort', stop); if (session && !(await session.close()).closed) throw new DomainError('unknown'); });
-    owner.add('nas-timers', quiet); const timer = setInterval(update, 200); owner.add('nas-update', () => clearInterval(timer));
-    diagnostics.add('media', 'started'); panel.dataset.initialFocusId = 'nas-toggle'; void open(first, services.from); return panel;
+    const mine = onScreen.player = { leave, back }; owner.add('nas-screen', () => { if (onScreen.player === mine) delete onScreen.player; arrive(); onScreen.closed?.(); }); owner.add('nas-timers', quiet); const timer = setInterval(update, 200); owner.add('nas-update', () => clearInterval(timer));
+    diagnostics.add('media', 'started'); panel.dataset.initialFocusId = 'nas-toggle'; reached = services.from ?? resumeAt(); void open(first, services.from); return panel;
   });
 }

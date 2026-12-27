@@ -27,7 +27,8 @@ onmessage = event => {
     const result = !identity ? d : d && d.kind === 'verified' ? { ...base, kind: 'ok', identity: d.identity } : { ...base, kind: 'error', code: d && d.code || 'unknown' };
     postMessage({ version: 1, type: 'result', requestId: id, result });
   };
-  worker.onerror = () => { if (!current || current.id !== id) return; current = undefined; postMessage({ version: 1, type: 'failed' }); };
+  // A lane Worker stopped while it loads still reports an error; unhandled, it would reach the app as a crash of the whole kernel.
+  worker.onerror = event => { event.preventDefault(); if (!current || current.id !== id) return; current = undefined; postMessage({ version: 1, type: 'failed' }); };
   worker.postMessage(bootstrap);
   worker.postMessage(identity ? { version: 1, operation: 'identity', scope: v.request.scope, mode: 'verify', account: v.request.account } : v.request);
 };

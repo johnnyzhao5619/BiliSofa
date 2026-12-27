@@ -32,10 +32,11 @@ test('ADR-122 a fractional speed is chosen with the remote, survives a seek and 
  await page.keyboard.press('ArrowUp');const opened=(await snapshot(page)).opened;await page.getByRole('button',{name:'下一P',exact:true}).click();await expect.poll(async()=>(await snapshot(page)).opened).toBeGreaterThan(opened);await expect.poll(async()=>(await snapshot(page)).rate).toBe(1.5);expect(errors).toEqual([]);
 });
 test('ADR-127 the bar: transport on the left with 播放 in the middle, tools on the right, and a preview never moves the line',async({page})=>{
- const errors=await start(page,600000);const box=(id:string)=>page.locator(`[data-focus-id=${id}]`).evaluate(e=>{const r=e.getBoundingClientRect();return {left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width),height:Math.round(r.height)};});
+ const errors=await start(page,600000);const box=(id:string)=>page.locator(`[data-focus-id=${id}]`).evaluate(async e=>{await Promise.all(e.getAnimations({subtree:true}).map(a=>a.finished));const r=e.getBoundingClientRect();return {left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width),height:Math.round(r.height)};});
  const [previous,toggle,next,more]=[await box('vod-previous'),await box('vod-toggle'),await box('vod-next'),await box('player-more')];
  expect(previous.right).toBeLessThan(toggle.left);expect(toggle.right).toBeLessThan(next.left);expect(next.right).toBeLessThan(700);expect(more.right).toBe(1856);expect([toggle.width,toggle.height]).toEqual([88,88]);
  await page.locator('[data-focus-id=player-timeline]').focus();await page.keyboard.press('ArrowDown');await expect(page.locator('[data-focus-id=vod-toggle]')).toBeFocused();await page.keyboard.press('ArrowRight');await expect(page.locator('[data-focus-id=vod-next]')).toBeFocused();
+ await page.locator('[data-focus-id=vod-toggle]').click();await expect.poll(async()=>(await snapshot(page)).state).toBe('PAUSED'); // the running clock changes the width of the time in fonts without even digits
  await page.locator('[data-focus-id=player-timeline]').focus();const line=await box('player-timeline'),bubble=page.locator('.tv-player-preview');await expect(bubble).toBeHidden();await page.keyboard.press('ArrowRight');await expect(bubble).toHaveText(/^预览 .*（\+0:10）$/);expect(await box('player-timeline')).toEqual(line);
  const shown=(await bubble.boundingBox())!;expect(shown.x).toBeGreaterThanOrEqual(64);await page.keyboard.press('Escape');await expect(bubble).toBeHidden();expect(errors).toEqual([]);
 });

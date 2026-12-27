@@ -1,11 +1,15 @@
 import { DomainError, type ErrorCode } from '../../../../packages/contracts/src/index.ts';
-import { lanHosts, parseShareEntries, shareServer, shareUrl, sharePath, type NasEntry, type NasServer } from '../../../../packages/contracts/src/nas.ts';
+import { fileUrl, hostOf, lanHosts, parseShareEntries, shareServer, sharePath, type NasEntry, type NasServer } from '../../../../packages/contracts/src/nas.ts';
 import type { SmbIssue } from '../../../../packages/media/src/smb-client.ts';
 import type { KeyManagerDataApi } from './keymanager-data-api.ts';
 import { keyManagerDataApi } from './samsung.ts';
+import { usb, type UsbFile } from './usb.ts';
 export interface ShareLogin { host: string; user: string; password: string }
-export type ShareRequest = { kind: 'connect'; host: string; login: { user: string; password: string } | undefined } | { kind: 'list' | 'head' | 'play'; path: string } | { kind: 'read'; path: string; at: number; length: number } | { kind: 'stop' } | { kind: 'find'; hosts: string[] };
+export type ShareRequest = { kind: 'connect'; host: string; login: { user: string; password: string } | undefined } | { kind: 'list' | 'head' | 'play'; path: string; usb?: boolean } | { kind: 'read'; path: string; at: number; length: number } | { kind: 'stop' } | { kind: 'find'; hosts: string[] };
 export interface ShareAnswer { id: number; value?: unknown; issue?: SmbIssue }
+/** ADR-128. What the worker asks the page: only the page can open files on a USB drive. */
+export type DriveQuestion = { ask: number } & ({ kind: 'open'; path: string } | { kind: 'read'; file: number; at: number; length: number } | { kind: 'close'; file: number });
+export type DriveAnswer = { ask: number; value?: number[] | Uint8Array };
 const ALIAS = 'bilisofa.nas.login.v1', BUDGET_MS = 45000;
 const ISSUES: Readonly<Record<SmbIssue, ErrorCode>> = { signin: 'login', denied: 'permission', missing: 'invalid', network: 'network', unsupported: 'unsupported' };
 const KEPT = 8;
@@ -40,7 +44,7 @@ export class NasShare {
   constructor(private readonly create: () => Worker, readonly logins: ShareLogins) {}
   private call<T>(request: ShareRequest, signal?: AbortSignal): Promise<T> {
     if (!this.worker) {
-      this.worker = this.create(); this.worker.onmessage = (event: MessageEvent<ShareAnswer>) => { this.pending.get(event.data.id)?.(event.data); };
+      this.worker = this.create(); this.worker.onmessage = (event: MessageEvent<ShareAnswer | DriveQuestion>) => { if ('ask' in event.data) void this.drive(event.data); else this.pending.get(event.data.id)?.(event.data); };
       this.worker.onerror = () => { this.worker?.terminate(); this.worker = undefined; this.connected = ''; for (const [id, done] of this.pending) done({ id, issue: 'network' }); };
     }
     const id = ++this.last; return new Promise((resolve, reject) => {
@@ -49,17 +53,28 @@ export class NasShare {
       signal?.addEventListener('abort', abort, { once: true }); if (signal?.aborted) abort(); else this.worker!.postMessage({ ...request, id });
     });
   }
+  private readonly files = new Map<number, UsbFile>(); private opened = 0;
+  private async drive(question: DriveQuestion): Promise<void> {
+    const { worker } = this; let value: DriveAnswer['value'];
+    try {
+      if (question.kind === 'open') { const at = question.path.indexOf('/'), file = usb().open(`usb://${question.path.slice(0, at)}/${question.path.slice(at + 1).split('/').map(encodeURIComponent).join('/')}`); this.files.set(++this.opened, file); value = [this.opened, file.size]; }
+      else if (question.kind === 'read') value = await this.files.get(question.file)?.read(question.at, question.length);
+      else { this.files.get(question.file)?.close(); this.files.delete(question.file); }
+    } catch { /* no value: the drive is gone */ }
+    if (worker === this.worker) worker?.postMessage({ ask: question.ask, ...(value ? { value } : {}) } satisfies DriveAnswer);
+  }
   async connect(host: string, login: ShareLogin | undefined, signal?: AbortSignal): Promise<NasServer> {
     this.connected = ''; const name = await this.call<string>({ kind: 'connect', host, login: login && { user: login.user, password: login.password } }, signal); this.connected = host; return shareServer(host, name);
   }
-  private async ready(base: string, signal?: AbortSignal): Promise<void> { const host = new URL(base).hostname; if (this.connected !== host || !this.worker) await this.connect(host, this.logins.read(host), signal); }
+  private async ready(base: string, signal?: AbortSignal): Promise<void> { if (base.startsWith('usb:')) return; const host = hostOf(base); if (this.connected !== host || !this.worker) await this.connect(host, this.logins.read(host), signal); }
   async list(server: NasServer, folder: string, signal: AbortSignal): Promise<NasEntry[]> { await this.ready(server.base, signal); return parseShareEntries(await this.call({ kind: 'list', path: folder }, signal), server.base, folder); }
   async find(own: string, signal: AbortSignal): Promise<NasServer[]> { return (await this.call<{ host: string; name: string }[]>({ kind: 'find', hosts: lanHosts(own) }, signal)).map(x => shareServer(x.host, x.name)); }
   /** The loopback address the TV's player opens for one file; the previous one stops working. */
-  async play(url: string, signal: AbortSignal): Promise<string> { await this.ready(url, signal); return this.call({ kind: 'play', path: sharePath(shareUrl(url)) }, signal); }
-  async head(url: string, signal: AbortSignal): Promise<Uint8Array> { await this.ready(url, signal); return this.call({ kind: 'head', path: sharePath(shareUrl(url)) }, signal); }
+  async play(url: string, signal: AbortSignal): Promise<string> { await this.ready(url, signal); return this.call({ kind: 'play', path: this.place(url), usb: url.startsWith('usb:') }, signal); }
+  private place(url: string): string { const path = sharePath(fileUrl(url)); return url.startsWith('usb:') ? `${hostOf(url)}/${path}` : path; }
+  async head(url: string, signal: AbortSignal): Promise<Uint8Array> { await this.ready(url, signal); return this.call({ kind: 'head', path: this.place(url), usb: url.startsWith('usb:') }, signal); }
   /** A piece of a file, for its subtitles; `stop` closes the file. */
-  async read(url: string, at: number, length: number, signal: AbortSignal): Promise<Uint8Array> { await this.ready(url, signal); return this.call({ kind: 'read', path: sharePath(shareUrl(url)), at, length }, signal); }
+  async read(url: string, at: number, length: number, signal: AbortSignal): Promise<Uint8Array> { await this.ready(url, signal); return this.call({ kind: 'read', path: this.place(url), at, length }, signal); }
   async stop(): Promise<void> { if (this.worker) await this.call({ kind: 'stop' }).catch(() => {}); }
 }
 let shared: NasShare | undefined;
