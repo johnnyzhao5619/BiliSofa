@@ -1,15 +1,15 @@
 import { DomainError } from '../../contracts/src/index.ts';
-import { parseVodChoice, parseVodItem, type RepeatMode, type VodChoice, type VodItem } from '../../contracts/src/vod-catalog.ts';
+import { parseVodChoice, parseVodItem, type RepeatMode, type VodChoice, type VodItem, type VodRate } from '../../contracts/src/vod-catalog.ts';
 import type { MediaFailure } from '../../contracts/src/media-failure.ts';
 import type { MediaClosure, MediaOutcome, MediaSnapshot } from './session.ts';
 import { VodSequence } from './vod-sequence.ts';
 
 export interface VodMedia {
-  start(initialMs?: number, paused?: boolean): void;
+  start(initialMs?: number, paused?: boolean, rate?: VodRate): void;
   snapshot(): MediaSnapshot;
   toggle(): void;
   seek(timeMs: number): Promise<void>;
-  setRate(rate: 1 | 2): 'accepted' | 'unsupported' | 'busy' | 'failed';
+  setRate(rate: VodRate): 'accepted' | 'unsupported' | 'busy' | 'failed';
   close(): Promise<MediaClosure>;
 }
 export interface VodPlaybackSnapshot {
@@ -44,6 +44,8 @@ export class VodPlayback {
   private continuous = false;
   private repeat: RepeatMode = 'off';
   private choice: VodChoice | undefined;
+  /** Kept for the next part and for other tracks: the viewer chose a speed, not a file. */
+  private rate: VodRate = 1;
   private closing: Promise<MediaClosure> | undefined;
 
   constructor(items: readonly VodItem[], index: number,
@@ -88,7 +90,7 @@ export class VodPlayback {
       return;
     }
     this.current = media;
-    try { media.start(at, paused); }
+    try { media.start(at, paused, this.rate); }
     catch { void this.complete('failed', empty(), { phase: 'prepare', reason: 'unknown' }); }
   }
   private async drain(): Promise<MediaClosure> {
@@ -137,7 +139,6 @@ export class VodPlayback {
       this.stopped = true; this.finished('failed', closure); return;
     }
     this.sequence.select(index); this.choice = choice; this.current = undefined;
-    // A new source resets speed to its default; no stale accepted-rate label.
     this.open(at, paused);
   }
   toggle(): void { if (this.started && !this.moving && !this.closing && !this.stopped) this.current?.toggle(); }
@@ -146,9 +147,9 @@ export class VodPlayback {
     if (this.stopped) throw new DomainError('invalid');
     await this.current!.seek(timeMs);
   }
-  setRate(rate: 1 | 2): 'accepted' | 'unsupported' | 'busy' | 'failed' {
+  setRate(rate: VodRate): 'accepted' | 'unsupported' | 'busy' | 'failed' {
     if (this.moving || this.closing || this.stopped || !this.current) return 'busy';
-    return this.current.setRate(rate);
+    const result = this.current.setRate(rate); if (result === 'accepted') this.rate = rate; return result;
   }
   close(): Promise<MediaClosure> {
     if (!this.closing) {

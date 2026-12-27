@@ -11,7 +11,7 @@ export function productContinuing(owner: ResourceOwner, profile: ProfileStore, q
   first(): string | undefined;
 } {
   const node = document.createElement('section');
-  node.className = 'tv-continuing';
+  node.className = 'tv-continuing'; node.dataset.focusRow = '';
   node.setAttribute('aria-label', '继续观看 · 本机');
   const title = document.createElement('h2');
   title.textContent = '继续观看';
@@ -40,7 +40,7 @@ export function productContinuing(owner: ResourceOwner, profile: ProfileStore, q
     node.hidden = !data.items.length;
     status.textContent = data.namesUnavailable ? '部分名称暂不可读，续播位置仍保留' : '';
     const buttons = data.items.map(card => { const a = actions?.(card); return libraryCard({ id: 'home-' + card.id, title: card.title, subtitle: card.subtitle, badge: `P${card.point.part}`, progress: card.point }, owner.signal, a ? () => a.choose() : () => select(card), undefined, a?.hold); });
-    buttons.forEach((button, i) => { button.dataset.left = buttons[i - 1]?.dataset.focusId ?? 'nav-home'; button.dataset.right = buttons[i + 1]?.dataset.focusId ?? button.dataset.focusId; button.dataset.up = button.dataset.focusId; button.dataset.down = 'source-popular'; });
+    buttons.forEach((button, i) => { button.dataset.left = buttons[i - 1]?.dataset.focusId ?? 'nav-home'; button.dataset.right = buttons[i + 1]?.dataset.focusId ?? button.dataset.focusId; });
     grid.append(...buttons);
   }
   refresh();

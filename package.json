@@ -78,6 +78,8 @@
     "typescript": "5.9.3"
   },
   "dependencies": {
+    "@mediabunny/ac3": "1.66.8",
+    "@mediabunny/dts": "1.66.8",
     "qrcode-generator": "2.0.4"
   }
 }

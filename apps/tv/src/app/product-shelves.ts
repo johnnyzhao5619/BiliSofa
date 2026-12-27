@@ -24,9 +24,9 @@ const recent = new Map<string, { at: number; items: PopularCard[] }>();
  * one as soon as the row above has settled (focus reaching a row only starts it earlier). A failed
  * row keeps its own retry; no automatic retries, so rate-limited sources (API -352/HTTP 412) are not hammered.
  * ADR-116: a row first shows the last snapshot (no older than a day) and is replaced in place when its read
- * lands; a failed refresh keeps the snapshot and says so. R16: the row the viewer is in keeps its cards until
- * the focus leaves it, and every row state has the same height, so nothing moves under the remote. */
-export function homeShelves(owner: ResourceOwner, services: HomeServices, changed: () => void, actions: (card: PopularCard) => { choose(): void; hold: HoldHandlers }, openGrid: (source: HomeSource, from: string) => void, top: () => string | undefined, snapshots: HomeSnapshots = homeSnapshots()): { node: HTMLElement; first(): string | undefined; firstRowIds(): string[]; opening(): string | undefined } {
+ * lands; a failed refresh keeps the snapshot and says so. R16: a row with cards that is on the screen keeps them until
+ * it is out of sight, and every row state has the same height, so nothing moves under the remote. */
+export function homeShelves(owner: ResourceOwner, services: HomeServices, changed: () => void, actions: (card: PopularCard) => { choose(): void; hold: HoldHandlers }, openGrid: (source: HomeSource, from: string) => void, top: () => string | undefined, snapshots: HomeSnapshots = homeSnapshots()): { node: HTMLElement; cards(): PopularCard[]; first(): string | undefined; opening(): string | undefined } {
   const node = document.createElement('div'); node.className = 'tv-shelves';
   const runtime = new PublicContentRuntime(services.signedRanking ? { ranking: services.signedRanking } : {}), art = new CoverArt(), controller = new AbortController();
   owner.add('home-shelves', async () => { controller.abort(); art.close(); if (!(await runtime.close()).closed) throw new DomainError('unknown'); });
@@ -41,7 +41,7 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
   const skeletons = () => Array.from({ length: 5 }, () => { const card = document.createElement('div'), picture = document.createElement('span'); card.className = 'tv-card-skeleton'; card.setAttribute('aria-hidden', 'true'); picture.className = 'tv-card-picture'; card.append(picture, document.createElement('i'), document.createElement('i')); return card; });
   const shelves: Shelf[] = specs.map(spec => {
     const section = document.createElement('section'), heading = document.createElement('h2'), row = document.createElement('div'), status = document.createElement('p');
-    section.className = 'tv-shelf'; heading.textContent = spec.label; row.className = 'tv-shelf-row'; row.setAttribute('aria-label', spec.label); status.className = 'tv-shelf-status'; status.setAttribute('role', 'status');
+    section.className = 'tv-shelf'; heading.textContent = spec.label; row.className = 'tv-shelf-row'; row.dataset.focusRow = ''; row.setAttribute('aria-label', spec.label); status.className = 'tv-shelf-status'; status.setAttribute('role', 'status');
     const more = productButton(`shelf-more-${spec.key}`, '查看更多', () => { if (!owner.signal.aborted) openGrid({ ...spec.source }, more.dataset.focusId!); });
     more.className = 'tv-shelf-more';
     const retry = productButton(`shelf-retry-${spec.key}`, '重试', () => { void load(shelf); }); retry.hidden = true;
@@ -51,7 +51,7 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
   });
   // ADR-116: the categories are one row of direct entries under the rankings (no picker in between).
   const categoryRow = document.createElement('section'), categoryHeading = document.createElement('h2'), categoryButtons = document.createElement('div');
-  categoryRow.className = 'tv-shelf tv-category-shelf'; categoryHeading.textContent = '分区'; categoryButtons.className = 'tv-shelf-row tv-category-row'; categoryButtons.setAttribute('aria-label', '分区');
+  categoryRow.className = 'tv-shelf tv-category-shelf'; categoryHeading.textContent = '分区'; categoryButtons.className = 'tv-shelf-row tv-category-row'; categoryButtons.dataset.focusRow = ''; categoryButtons.setAttribute('aria-label', '分区');
   categoryButtons.append(...PUBLIC_CATEGORIES.map(item => { const b = productButton(`shelf-category-${item.id}`, item.label, () => { if (!owner.signal.aborted) openGrid({ kind: 'category', page: 1, categoryId: item.id as CategoryId }, b.dataset.focusId!); }); return b; }));
   categoryRow.append(categoryHeading, categoryButtons);
   node.append(...shelves.map(s => s.node), categoryRow);
@@ -63,26 +63,20 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
   /** Row stops in order: cards, then retry (failed rows) and “查看更多”. */
   function cards(shelf: Shelf): HTMLButtonElement[] { return [...shelf.row.querySelectorAll<HTMLButtonElement>('button[data-focus-id]')].filter(b => !b.hidden); }
   function wire(): void {
-    const rows = [...shelves.map(cards), [...categoryButtons.querySelectorAll<HTMLButtonElement>('button')]];
-    const at = (r: number, j: number) => { const list = rows[r]; if (!list) return undefined; return (list.length ? list[Math.min(j, list.length - 1)] : undefined)?.dataset.focusId; };
-    // A row still loading has no stops (only skeletons); Up and Down pass over it to the nearest row that has some.
-    const near = (r: number, step: -1 | 1) => { for (let k = r + step; k >= 0 && k < rows.length; k += step) if (rows[k]!.length) return k; return -1; };
-    rows.forEach((list, r) => list.forEach((b, j) => {
-      const above = near(r, -1), below = near(r, 1);
+    for (const list of [...shelves.map(cards), [...categoryButtons.querySelectorAll<HTMLButtonElement>('button')]]) list.forEach((b, j) => {
       b.dataset.left = list[j - 1]?.dataset.focusId ?? 'nav-home';
       b.dataset.right = list[j + 1]?.dataset.focusId ?? b.dataset.focusId;
-      b.dataset.up = (above >= 0 ? at(above, j) : top()) ?? b.dataset.focusId;
-      b.dataset.down = (below >= 0 ? at(below, j) : undefined) ?? b.dataset.focusId;
-    }));
+    });
   }
   const unique = (items: readonly PopularCard[]) => { const seen = new Set<string>(); return items.filter(card => !seen.has(card.bvid) && seen.add(card.bvid)); };
   const button = (shelf: Shelf, card: PopularCard) => { const a = actions(card); return contentCard(card, `shelf-${shelf.key}-${card.bvid}`, art, owner.signal, () => a.choose(), a.hold); };
-  /** Shows the first `count` items, or keeps them waiting while the viewer is on this row's cards. */
+  const seen = (shelf: Shelf) => { const r = shelf.node.getBoundingClientRect(); return r.height > 0 && r.bottom > 0 && r.top < document.documentElement.clientHeight; };
+  /** Shows the first `count` items, or keeps them waiting while the viewer sees this row's cards. */
   function show(shelf: Shelf, items: PopularCard[], count: number): void {
     const before = cards(shelf).filter(b => b !== shelf.more && b !== shelf.retry).map(b => b.dataset.focusId);
     const wanted = items.slice(0, count).map(card => `shelf-${shelf.key}-${card.bvid}`);
     const same = before.length === wanted.length && before.every((id, i) => id === wanted[i]);
-    shelf.waiting = !same && before.length && held === shelf ? items : undefined;
+    shelf.waiting = !same && before.length && (held === shelf || seen(shelf)) ? items : undefined;
     if (shelf.waiting) return;
     shelf.items = items; shelf.shown = Math.min(count, items.length);
     shelf.node.classList.remove('tv-shelf-loading', 'tv-shelf-failed');
@@ -147,7 +141,7 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
     const active = document.activeElement as HTMLElement | null, first = cards(shelves[0]!)[0];
     if (shelf === shelves[0] && first && first !== shelf.more && !top() && (active === document.body || active?.dataset.focusId === 'nav-home') && !document.querySelector('#overlays>section')) first.focus();
   }
-  /** ADR-116: reaching a row's last card shows the next twelve already read, or (热门 only) reads one more page. */
+  /** ADR-116: coming near a row's end shows the next twelve already read, or (热门 only) reads one more page. */
   async function extend(shelf: Shelf): Promise<void> {
     if (shelf.extending || shelf.waiting || shelf.state !== 'ready' || shelf.key === 'recommend') return;
     if (shelf.shown < shelf.items.length) { appendTo(shelf, shelf.items.slice(shelf.shown, shelf.shown + ROW)); return; }
@@ -169,24 +163,23 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
   }
   function appendTo(shelf: Shelf, items: readonly PopularCard[]): void {
     if (!items.length) return;
+    // A viewer already on 查看更多 keeps it under the focus and in place; the new cards appear to its left.
+    const held = document.activeElement === shelf.more, left = shelf.more.offsetLeft;
     shelf.more.before(...items.map(card => button(shelf, card))); shelf.shown += items.length; wire(); notify();
+    if (held) shelf.row.scrollLeft += shelf.more.offsetLeft - left;
   }
-  // Focus entering a row starts the next one early (it would start anyway once the row above settles). The last card asks for more.
+  // Focus entering a row starts the next one early (it would start anyway once the row above settles). The last cards ask for more, before the viewer runs into the end.
   const ahead = (event: FocusEvent) => {
     const target = event.target as HTMLElement, index = shelves.findIndex(s => s.node.contains(target)), shelf = shelves[index], next = shelves[index + 1];
     held = shelf;
     if (index >= 0 && next?.state === 'idle') void load(next);
-    if (shelf && target.classList.contains('tv-card') && target.nextElementSibling === shelf.more) void extend(shelf);
+    if (shelf && target.classList.contains('tv-card') && cards(shelf).indexOf(target as HTMLButtonElement) >= cards(shelf).length - 5) void extend(shelf);
   };
-  // Moving on inside the page shows what the row read meanwhile. A panel (no relatedTarget) or the rail returns to the same card.
-  const leave = (event: FocusEvent) => {
-    const to = event.relatedTarget as HTMLElement | null, shelf = held;
-    if (!shelf || !to || shelf.node.contains(to) || to.closest('#overlays,.tv-rail')) return;
-    held = undefined;
-    if (shelf.waiting) { shelf.row.scrollLeft = 0; show(shelf, shelf.waiting, ROW); }
-  };
-  node.addEventListener('focusin', ahead); node.addEventListener('focusout', leave);
-  owner.add('home-shelves-focus', () => { node.removeEventListener('focusin', ahead); node.removeEventListener('focusout', leave); });
+  // A row takes what it read meanwhile once it is out of sight and the viewer has gone on to another row.
+  const watch = new IntersectionObserver(entries => { for (const entry of entries) { const shelf = shelves.find(s => s.node === entry.target); if (shelf?.waiting && !entry.isIntersecting && held !== shelf) { shelf.row.scrollLeft = 0; show(shelf, shelf.waiting, ROW); } } });
+  for (const shelf of shelves) watch.observe(shelf.node);
+  node.addEventListener('focusin', ahead);
+  owner.add('home-shelves-focus', () => { node.removeEventListener('focusin', ahead); watch.disconnect(); });
   // ADR-116: every row with a snapshot shows it at once; the reads then run in row order (ADR-117).
   for (const shelf of shelves) { const snap = snapshots.read(shelf.key, account(shelf)); if (snap) show(shelf, snap.cards, ROW); }
   wire();
@@ -195,5 +188,5 @@ export function homeShelves(owner: ResourceOwner, services: HomeServices, change
   // The first row that has stops (a loading row has none), so the row above can always move down.
   const firstRow = () => [...shelves.map(cards), [...categoryButtons.querySelectorAll<HTMLButtonElement>('button')]].find(list => list.length) ?? [];
   // `opening` is the first row's first card only: the page opens there when a snapshot already drew it.
-  return { node, first: () => firstRow()[0]?.dataset.focusId, firstRowIds: () => firstRow().map(b => b.dataset.focusId!), opening: () => cards(shelves[0]!).find(b => b.classList.contains('tv-card'))?.dataset.focusId };
+  return { node, cards: () => unique(shelves.flatMap(shelf => shelf.items)), first: () => firstRow()[0]?.dataset.focusId, opening: () => cards(shelves[0]!).find(b => b.classList.contains('tv-card'))?.dataset.focusId };
 }

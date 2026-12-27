@@ -39,13 +39,13 @@ body.product-ui{--tv-bg:#0c1524;--tv-panel:#16263b;--tv-card:#20354d;--tv-text:#
 .product-ui .interaction-grid{gap:12px;margin:20px 0}.product-ui .interaction-grid button{margin:0;min-height:70px;text-align:left}.product-ui .interaction-grid>div{display:block}.product-ui .interaction-grid>div>button{width:100%}
 .product-ui #overlays>section.interaction-confirm{inset:180px 300px;padding:40px;border:1px solid #435068;border-radius:24px;background:#151c28}.product-ui .interaction-confirm h2{margin:0 0 24px}.product-ui .interaction-confirm p{font-size:28px;line-height:1.6}.product-ui .interaction-confirm button{min-height:72px}
 
-body.product-instant #overlays>section.vod-rate-picker{inset:160px 64px auto auto;width:530px;max-height:760px;padding:28px;overflow:auto;box-shadow:none;background:#111920f5}.product-instant .vod-rate-picker h2{font-size:34px}.product-instant .vod-rate-picker p{font-size:22px}.product-instant .vod-rate-list{display:grid;grid-template-columns:1fr;gap:6px}.product-instant .vod-rate-list button{text-align:left;margin:0;font-size:26px;min-height:62px}.product-instant .vod-rate-list [aria-checked=true]::after{content:' ✓';float:right;color:#9ef4df}
+body.product-instant #overlays>section.vod-rate-picker{inset:160px 64px auto auto;width:530px;max-height:760px;padding:28px;overflow:auto;box-shadow:none;background:#111920f5}.product-instant .vod-rate-picker h2{font-size:34px}.product-instant .vod-rate-picker p{font-size:22px}.product-instant .vod-rate-list{display:grid;grid-template-columns:1fr;gap:6px}.product-instant .vod-rate-list button{text-align:left;margin:0;font-size:26px;min-height:62px}.product-instant .vod-rate-list [aria-checked=true]::after{content:' ✓';float:right;color:var(--tv-accent)}
 
 .product-stream #pages,.product-stream .tv-library-folder,.product-stream .tv-stream-grid{overflow-anchor:none;scroll-behavior:auto}.product-stream .tv-stream-grid{position:relative}.product-stream .tv-stream-grid[aria-busy=true]::after{position:absolute;bottom:0;right:8px;grid-column:auto;padding:10px 18px;border-radius:8px;background:#101e32ed;pointer-events:none}.product-stream .tv-stream-grid .tv-library-card{min-height:326px}
 /* ADR-088: current choice is marked, codec detail is secondary, and every focus stop keeps the 5% overscan margin. */
-.product-ui .vod-picker:not(.overlay-settings) .vod-grid button[aria-pressed=true]::after{content:' ✓';float:right;color:#9ef4df}.vod-track-detail{display:block;margin-top:4px;font-size:22px;color:var(--tv-muted)}:where(.product-ui #pages) [data-focus-id]{scroll-margin-block:72px}
+.product-ui .vod-picker:not(.overlay-settings) .vod-grid button[aria-pressed=true]::after{content:' ✓';float:right;color:var(--tv-accent)}.vod-track-detail{display:block;margin-top:4px;font-size:22px;color:var(--tv-muted)}:where(.product-ui #pages) [data-focus-id]{scroll-margin-block:72px}
 /* ADR-090/091 (0.46.0, .product-polish only): icon controls, settings panel, next-up, focus lift, shelves and full-page detail. */
-.product-polish .tv-player .tv-icon-button{display:inline-flex;align-items:center;gap:10px}.product-polish .tv-icon-button svg{width:30px;height:30px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.product-polish .tv-icon-button[data-focus-id=vod-toggle] svg{fill:currentColor;stroke:none}
+.product-polish .tv-player .tv-icon-button{display:inline-flex;align-items:center;gap:10px}.product-polish .tv-icon-button svg{width:30px;height:30px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .product-polish .tv-icon-only .tv-btn-label{display:none}.product-polish .tv-icon-only:focus .tv-btn-label{display:inline}.product-polish .tv-icon-button[aria-pressed=true] svg{color:var(--tv-accent)}
 .product-polish .tv-player-seek progress{height:8px;transition:height .12s}.product-polish .tv-player-seek:focus progress{height:12px}.product-polish .tv-player-seek .tv-player-marker{width:22px;height:22px;border-radius:50%;top:50%;transform:translate(-50%,-50%)}
 .product-polish #overlays>section.player-settings{inset:40px 48px 40px auto;width:620px;padding:32px;overflow:auto}.player-settings-list{display:flex;flex-direction:column;gap:12px}.product-polish .player-settings-list button{width:100%;text-align:left;font-size:28px;min-height:72px;margin:0}
@@ -67,7 +67,7 @@ body.product-instant #overlays>section.vod-rate-picker{inset:160px 64px auto aut
 .comments-reading .comments-grid{display:flex;flex-direction:column;gap:12px}.comments-reading .comment-card{display:grid;grid-template-columns:56px minmax(0,1fr);column-gap:16px;row-gap:4px;text-align:left;width:100%;margin:0;padding:16px 18px;min-height:0;white-space:normal}
 .comment-mark{grid-row:1/span 3;width:56px;height:56px;border-radius:50%;display:grid;place-items:center;background:#2b4566;color:var(--tv-text);font-size:26px}.comment-name{font-size:26px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.comment-meta{font-size:22px;color:var(--tv-muted)}
 .comment-body{font-size:26px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.overlay-stepper .vod-grid{grid-template-columns:1fr}.overlay-stepper .vod-grid button{text-align:left}
+.overlay-stepper .vod-grid,.nas-playlist .vod-grid{grid-template-columns:1fr}.overlay-stepper .vod-grid button{text-align:left}
 /* 0.48.0 detail facts (ADR-095) */
 .product-detail .tv-detail-meta{margin:8px 0 0;color:var(--tv-muted,#b8c2d6);font-size:26px}
 .product-detail .tv-detail-face{width:44px;height:44px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:12px}
@@ -119,6 +119,8 @@ body.product-instant #overlays>section.vod-rate-picker{inset:160px 64px auto aut
  * heading, so a row that settles never moves the rows below it. */
 .tv-shelf{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:24px}
 .tv-shelf>.tv-shelf-row{flex:0 0 calc(100% + 48px)}
+/* The focused card is always whole, with its row's heading above it and a glimpse of the next card beside it. */
+:where(.product-ui #pages) .tv-shelf-row [data-focus-id]{scroll-margin:120px 110px 72px}
 .tv-shelf>.tv-shelf-row:not(.tv-category-row){box-sizing:border-box;height:392px}
 .tv-shelf-row .tv-card-title{height:2.8em}
 .tv-card-skeleton{display:flex;flex-direction:column}
@@ -172,3 +174,41 @@ body.service-configuration>header{display:none}
 .service-setup label{display:block;font-weight:700;margin:20px 0 12px}.service-setup input{box-sizing:border-box;width:100%;padding:18px 22px;background:#0c1524;border:2px solid #62718a;border-radius:12px;color:#fff;font-size:32px}
 .service-setup input:focus,.service-setup button:focus{outline:4px solid #ff8ab3;outline-offset:5px}.service-setup p{margin:12px 0}.service-actions{display:flex;gap:22px;margin-top:30px}
 .service-actions button{padding:18px 26px;font-size:28px;color:#fff;background:#243650;border:2px solid #71809a;border-radius:12px}.service-actions button:disabled{opacity:.5}.service-setup [role=status]{min-height:44px;color:#ffd6e5}
+/* ADR-121 我的 NAS and random play. */
+.tv-home-head{display:flex;align-items:center;gap:28px;min-height:56px;margin:-14px 0 6px}.tv-content .tv-home-random{min-height:56px;padding:6px 24px;font-size:26px}
+.tv-nas-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px;align-items:stretch}.tv-nas-grid[hidden]{display:none}.tv-nas-grid+.tv-nas-grid{margin-top:28px}.tv-nas h2{font-size:32px;margin:4px 0 18px}
+.tv-content .tv-nas-video{display:flex;flex-direction:column;min-width:0;padding:0 0 14px;text-align:left;overflow:hidden}.tv-nas-video>.tv-nas-name,.tv-nas-video>.tv-nas-detail{margin-inline:16px}.tv-nas-video>.tv-nas-name{margin-top:12px}.tv-nas-video>.tv-nas-detail{margin-top:auto;padding-top:6px}
+.tv-nas-cover{position:relative;display:grid;place-items:center;aspect-ratio:16/9;background:var(--tv-card);border-radius:12px 12px 0 0;overflow:hidden}.tv-nas-cover svg{width:56px;height:56px}.tv-nas-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.tv-nas-cover progress{position:absolute;left:0;bottom:0;width:100%;height:8px;border:0}.tv-nas-cover progress::-webkit-progress-bar{background:#0009}.tv-nas-cover progress::-webkit-progress-value{background:var(--tv-accent)}
+:where(.product-ui #pages) .tv-nas [data-focus-id]{scroll-margin-block:110px 72px}
+.tv-content .tv-nas-item{display:flex;align-items:center;gap:20px;min-width:0;min-height:104px;padding:16px 24px;text-align:left}.tv-nas-item>span{min-width:0}
+.tv-nas-item svg,.tv-nas-cover svg{fill:none;stroke:var(--tv-muted);stroke-width:1.8;stroke-linejoin:round}.tv-nas-item svg{flex:none;width:36px;height:36px;fill:none;stroke:var(--tv-muted);stroke-width:1.8;stroke-linejoin:round}.tv-nas-item:focus svg{stroke:var(--tv-accent)}
+.tv-nas-name{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:26px;line-height:1.35;overflow-wrap:anywhere}.tv-nas-detail{display:block;margin-top:4px;font-size:var(--tv-fs-aux);color:var(--tv-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tv-nas-address{min-height:64px;width:420px;padding:0 20px;font-size:28px;border:1px solid var(--tv-line);border-radius:12px;background:var(--tv-panel);color:var(--tv-text)}.tv-nas-login{width:360px}.tv-nas-address:focus{outline:var(--tv-focus)}
+.nas-caption{position:fixed;left:10%;right:10%;bottom:360px;margin:0;text-align:center;white-space:pre-line;font-size:46px;line-height:1.35;color:#fff;text-shadow:0 0 6px #000,0 2px 4px #000;pointer-events:none}.vod-controls-hidden .nas-caption{bottom:72px}.nas-caption[hidden]{display:none}.nas-caption[data-size=small]{font-size:36px}.nas-caption[data-size=large]{font-size:60px}
+/* ADR-125: a film's own subtitles; the low ones step above the controls. */
+.nas-shift{grid-column:1/-1}.nas-subs{position:fixed;inset:0;overflow:hidden;pointer-events:none}.nas-subs p{margin:0;white-space:pre-wrap;line-height:1.2;overflow-wrap:anywhere}.nas-subs-at,.nas-subs canvas{position:absolute}.nas-subs canvas{max-width:none;max-height:none;margin:0}.nas-subs-at{width:max-content}.nas-subs-stack{position:absolute;display:flex;flex-direction:column}.nas-subs-low{transform:translateY(-288px)}.vod-controls-hidden .nas-subs-low{transform:none}#overlays>section[inert] .nas-subs{visibility:visible;transform:scale(.5);transform-origin:0 100%}#overlays>section[inert] .nas-subs-low{transform:none}
+
+/* ADR-127 control bar (both players; the cast panel keeps its own look): the picture stays visible behind a soft shade;
+ * transport on the left with one light play button, tools on the right without boxes until focused. */
+.product-player #overlays>section.tv-player-bar:not(.vod-controls-hidden){padding:150px 64px 44px;background:linear-gradient(transparent,#08111f26 40px,#08111f73 90px,#08111fc2 150px,#08111fe0 220px,#08111ff2)}
+.tv-player-bar .tv-player-heading{align-items:baseline}.product-player .tv-player-bar .tv-player-title{margin:0 0 14px;text-shadow:0 2px 8px #000a}.product-player .tv-player-bar .tv-player-badge{font-size:26px;color:var(--tv-text);text-shadow:0 2px 8px #000a}
+.product-player .tv-player-bar .tv-player-status{margin:0 0 14px;color:var(--tv-text)}.tv-player-bar .tv-player-status:empty{display:none}
+.tv-player-bar .tv-player-track{margin:0 0 18px}.tv-player-bar .tv-player-seek progress{border-radius:6px;overflow:hidden}.tv-player-bar .tv-player-seek progress::-webkit-progress-bar{background:#ffffff47}
+.tv-player-bar .tv-player-seek::after{content:'';position:absolute;top:50%;left:var(--played,0%);width:20px;height:20px;border-radius:50%;background:var(--tv-accent);transform:translate(-50%,-50%)}
+.tv-player-preview{position:absolute;bottom:58px;left:clamp(140px,var(--at,0%),calc(100% - 140px));transform:translateX(-50%);padding:6px 18px;border-radius:12px;background:var(--tv-panel);color:var(--tv-text);font-size:28px;font-variant-numeric:tabular-nums;white-space:nowrap}.tv-player-preview[hidden]{display:none}
+.tv-player-bar .tv-player-primary{align-items:center;gap:12px}
+.product-player .tv-player-bar button{border-radius:16px;background:transparent}
+.product-player .tv-player-bar button:focus{background:#2a405b}
+.product-polish .tv-player-bar :is([data-focus-id$=-previous],[data-focus-id$=-toggle],[data-focus-id$=-next]){justify-content:center;width:72px;height:72px;min-height:0;padding:0;border-radius:50%!important}
+.product-polish .tv-player-bar [data-focus-id$=-toggle]{width:88px;height:88px;background:var(--tv-text)!important;color:var(--tv-bg)}
+.product-polish .tv-player-bar :is([data-focus-id$=-previous],[data-focus-id$=-toggle],[data-focus-id$=-next]) .tv-btn-label{display:none}
+.product-polish .tv-player-bar :is([data-focus-id$=-previous],[data-focus-id$=-toggle],[data-focus-id$=-next]) svg{width:36px;height:36px;fill:currentColor}.product-polish .tv-player-bar [data-focus-id$=-toggle] svg{width:44px;height:44px;stroke:none}
+.product-polish .tv-player-bar .tv-player-primary>[data-focus-id$=-next]{margin-right:auto}
+.tv-player-bar .tv-player-quick{justify-content:flex-end}
+/* ADR-127 whole app: one button colour, one mark for “chosen” (an accent edge, never the focus ring), whole navigation tiles. */
+:where(body.product-ui) button{background:var(--tv-card)}:where(body.product-ui) button:focus{background:#2a405b;outline-color:var(--tv-accent)}
+.tv-rail:not(:focus-within) button{width:88px}
+.product-ui :is(.tv-filters,.tv-search-types) button[aria-pressed=true]{background:#263c55;color:var(--tv-text);border-color:transparent;box-shadow:inset 0 -5px var(--tv-accent)}
+.product-ui .tv-settings-nav button[aria-pressed=true]{background:#263c55;color:var(--tv-text);box-shadow:inset 6px 0 var(--tv-accent)}
+.tv-following [data-focus-id=following-login]:focus{background:var(--tv-accent)}
+.tv-card-menu-items button{margin:0}.product-ui .player-settings h2{margin:0 0 20px}.tv-keyword-preview{font-size:26px}

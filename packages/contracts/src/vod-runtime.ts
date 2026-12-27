@@ -1,5 +1,5 @@
 import { DomainError, record, text, type ErrorCode, type MediaSource } from './index.ts';
-import { parseVodCatalog, parseVodDetailSummary, vodBvid, vodInteger, vodKeys, type VodCatalog, type VodCapabilities, type VodDetail, type VodChoice } from './vod-catalog.ts';
+import { parseVodCatalog, parseVodDetailSummary, vodBvid, vodInteger, vodKeys, type VodCatalog, type VodCapabilities, type VodDetail, type VodChoice, VOD_RATES } from './vod-catalog.ts';
 import type { PgcSeason } from './pgc-season.ts';
 import type { VideoInteractionAccess } from './video-interactions-dto.ts';
 import type { CommentAccess } from './comments-dto.ts';
@@ -35,7 +35,7 @@ export function parseVodCapabilities(value: unknown): VodCapabilities {
   if (!Array.isArray(v.qualities) || !v.qualities.length || v.qualities.length > 127 || new Set(v.qualities).size !== v.qualities.length) throw new DomainError('invalid');
   return { video: list(v.video, ['avc', 'hevc', 'av1']) as VodCapabilities['video'], audio: list(v.audio, ['aac', 'eac3', 'flac']) as VodCapabilities['audio'],
     qualities: v.qualities.map(q => vodInteger(q, 1, 127)), maxWidth: vodInteger(v.maxWidth, 1, 16384), maxHeight: vodInteger(v.maxHeight, 1, 8640),
-    maxFps: vodInteger(v.maxFps, 1, 240), rates: list(v.rates, [1, 2]) as VodCapabilities['rates'] };
+    maxFps: vodInteger(v.maxFps, 1, 240), rates: list(v.rates, VOD_RATES) as VodCapabilities['rates'] };
 }
 export function vodNonce(value: unknown): string { const s = text(value, 32); if (!/^[a-f0-9]{32}$/.test(s)) throw new DomainError('invalid'); return s; }
 export function vodReadQuery(value: unknown): { bvid: string; part: number } {

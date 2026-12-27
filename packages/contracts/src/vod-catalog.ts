@@ -1,6 +1,7 @@
 import { DomainError, record, text, parseCoverReference, type CoverReference } from './index.ts';
 import { MAX_MEDIA_MS } from './media-limits.ts';
-export const VOD_RATES=[1,2] as const;
+/** Speeds measured exact on the TV for Bilibili and NAS videos; 0.25× and 3× were not (ADR-122). */
+export const VOD_RATES=[.5,.75,1,1.25,1.5,1.75,2] as const;
 export type VodRate=typeof VOD_RATES[number];
 export type RepeatMode='off'|'one'|'all';
 export interface VodItem {bvid:string;part:number;title:string;durationMs:number;}

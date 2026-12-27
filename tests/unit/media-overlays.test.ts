@@ -45,6 +45,15 @@ test('W05 density, layout collision, region, filtering, font/opacity and subtitl
   prefs.danmaku.filters.length = 0; prefs.danmaku.enabled = false; s.configure(prefs); assert.equal(s.frame(2200, 'playing', view).danmaku.length, 0); assert.equal(s.frame(2200, 'playing', view).subtitles.length, 1);
   const snapshot = s.frame(2200, 'playing', view); snapshot.preferences.subtitles.enabled = false; assert.equal(s.frame(2200, 'playing', view).subtitles.length, 1);
 });
+test('W05 on a busy video every scrolling line enters at the right edge, evenly and never above the limit', async () => {
+  for (const [density, perSecond] of [[8, 4], [24, 4], [24, 12], [64, 30]] as const) {
+    const s = new OverlaySession(), prefs = overlayDefaults(); s.bind(binding); prefs.danmaku.density = density; s.configure(prefs);
+    await s.loadDanmaku(async () => Array.from({ length: 60 * perSecond }, (_, i) => ({ ...item(`n${i}`, Math.round(i * 1000 / perSecond)), content: '弹幕'.repeat(1 + i % 5) })));
+    const first = new Map<string, number>(), counts: number[] = [];
+    for (let t = 0; t < 50000; t += 50) { const { danmaku } = s.frame(t, 'playing', { width: 1920, height: 1080 }); assert.ok(danmaku.length <= density); if (t > 10000) counts.push(danmaku.length); for (const d of danmaku) if (!first.has(d.id)) first.set(d.id, d.x); }
+    assert.ok([...first.values()].every(x => x > 1880), `${density}: ${Math.min(...first.values())}`); assert.ok(Math.min(...counts) >= density / 3, `${density} never runs dry: ${Math.min(...counts)}`);
+  }
+});
 test('W05 old account/source reads abort and cannot publish late data or errors', async () => {
   const s = new OverlaySession(); s.bind(binding); const pending = deferred<unknown>(); let oldSignal: AbortSignal | undefined;
   const loading = s.loadSubtitles(async (b, signal) => { assert.equal(b.accountId, 'guest'); oldSignal = signal; return pending.promise; });

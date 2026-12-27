@@ -68,7 +68,7 @@ export function rateProbe(owner: ResourceOwner, shell: TvShell, caps: VodCapabil
         results.push({ ...judgeRate(rate, video.currentTime - t0, (performance.now() - w0) / 1000, waits > 0 || video.paused || video.readyState < 3), waits, ahead });
         output.textContent = results.map(r => `${r.rate}× ${r.outcome}${r.slope === undefined ? '' : ' 斜率 ' + r.slope}${r.waits === undefined ? '' : ' 等待 ' + r.waits + '次 缓冲 ' + r.ahead + '秒'}`).join('\n');
       }
-      status.textContent = results.every(r => r.outcome === 'pass') ? '各档实测通过（仅探查，正常播放仍为1×/2×）' : '部分倍速未通过，见下方结果';
+      status.textContent = results.every(r => r.outcome === 'pass') ? '各档实测通过（仅探查）' : '部分倍速未通过，见下方结果';
     } catch {
       if (!stop) status.textContent = '探查未完成：播放源读取或启动失败';
     } finally {

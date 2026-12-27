@@ -1,10 +1,10 @@
 import { boundedMessage, DomainError } from './index.ts';
-export type PageRoute = { page: 'home' | 'search' | 'library' | 'settings' | 'account' | 'following' | 'catalog' | 'cast' }
+export type PageRoute = { page: 'home' | 'search' | 'library' | 'settings' | 'account' | 'following' | 'catalog' | 'cast' | 'nas' }
   | { page: 'video' | 'up' | 'pgc' | 'live'; id: string };
 export interface ReturnAnchor { focusId: string; scrollTop: number; }
 export function parsePageRoute(value: unknown): PageRoute {
   const v = boundedMessage(value);
-  if (Object.keys(v).length === 1 && ['home', 'search', 'library', 'settings', 'account','following','catalog','cast'].includes(String(v.page))) return { page: v.page as Extract<PageRoute,{page:'home'|'search'|'library'|'settings'|'account'|'following'|'catalog'|'cast'}>['page'] };
+  if (Object.keys(v).length === 1 && ['home', 'search', 'library', 'settings', 'account','following','catalog','cast','nas'].includes(String(v.page))) return { page: v.page as Extract<PageRoute,{page:'home'|'search'|'library'|'settings'|'account'|'following'|'catalog'|'cast'|'nas'}>['page'] };
   if (Object.keys(v).length !== 2 || typeof v.id !== 'string') throw new DomainError('invalid');
   const valid = v.page === 'video' ? /^BV[A-Za-z0-9]{10}$/.test(v.id)
     : v.page === 'pgc' ? /^(ep|ss)[1-9][0-9]{0,15}$/.test(v.id)

@@ -1,6 +1,6 @@
 import {preferredVodChoice,fallbackVodChoice} from './vod-track-preference.ts';
 import {DomainError,type MediaSource} from '../../contracts/src/index.ts';
-import {vodChoiceSupported,vodItemKey,type VodCapabilities,type VodChoice,type VodItem,type VodTrackPreference} from '../../contracts/src/vod-catalog.ts';
+import {vodChoiceSupported,vodItemKey,type VodCapabilities,type VodChoice,type VodItem,type VodRate,type VodTrackPreference} from '../../contracts/src/vod-catalog.ts';
 import {parseVodReadResult,type VodAccess,type VodReadResult} from '../../contracts/src/vod-runtime.ts';
 import {MediaSession,type MediaClosure,type MediaObservation,type MediaOutcome,type MediaSnapshot,type OwnedPlayerBackend} from './session.ts';
 import type {MediaFailure} from '../../contracts/src/media-failure.ts';
@@ -15,7 +15,7 @@ export function defaultVodChoice(result:VodReadResult,caps:VodCapabilities):VodC
 export class VodCatalogMedia implements VodMedia {
   private readonly controller=new AbortController();
   private media:MediaSession|undefined;private loading:Promise<void>|undefined;private closing:Promise<MediaClosure>|undefined;
-  private reported=false;private attempts=0;private position=0;private paused=false;private lineRetried=false;
+  private reported=false;private attempts=0;private position=0;private paused=false;private lineRetried=false;private rate:VodRate=1;
   private readonly tried=new Set<string>();
   constructor(private readonly access:VodAccess,private readonly item:Pick<VodItem,'bvid'|'part'>,private readonly choice:VodChoice|undefined,
     private readonly caps:VodCapabilities,private readonly cached:()=>VodReadResult|undefined,
@@ -24,9 +24,9 @@ export class VodCatalogMedia implements VodMedia {
     private readonly finished:(outcome:MediaOutcome,closure:MediaClosure,failure?:MediaFailure)=>void,
     private readonly observed?:(value:MediaObservation)=>void,private readonly preferred:()=>VodTrackPreference|undefined=()=>undefined,
     private readonly retrying?:(kind:'line'|'quality')=>void){}
-  start(initialMs=0,paused=false):void {
+  start(initialMs=0,paused=false,rate:VodRate=1):void {
     if(this.loading||this.closing||!Number.isSafeInteger(initialMs)||initialMs<0||initialMs>MAX_MEDIA_MS||typeof paused!=='boolean')throw new DomainError('invalid');
-    this.position=initialMs;this.paused=paused;
+    this.position=initialMs;this.paused=paused;this.rate=rate;
     this.loading=Promise.resolve().then(async()=>{
       if(this.closing)return;
       const previous=this.cached(),result=parseVodReadResult(previous&&vodItemKey(previous.catalog.item)===vodItemKey(this.item)?previous:await this.access.read({bvid:this.item.bvid,part:this.item.part},this.controller.signal));
@@ -54,7 +54,7 @@ export class VodCatalogMedia implements VodMedia {
       if(value.timeMs>0&&value.timeMs<result.catalog.item.durationMs)this.position=value.timeMs;
       this.observed?.(value);
     });
-    this.media=media;media.start(this.position,this.paused);
+    this.media=media;media.start(this.position,this.paused,this.rate);
   }
   private async failed(error:unknown):Promise<void>{
     if(this.closing||this.reported)return;this.reported=true;const closure=await this.close();
@@ -66,7 +66,7 @@ export class VodCatalogMedia implements VodMedia {
     if(['playing','paused'].includes(before.state)&&['playing','paused'].includes(after.state))this.paused=after.state==='paused';
   }
   async seek(timeMs:number):Promise<void>{if(!this.media||this.closing)throw new DomainError('invalid');await this.media.seek(timeMs);}
-  setRate(rate:1|2):'accepted'|'unsupported'|'busy'|'failed'{return this.closing?'busy':this.media?.setRate(rate)??'busy';}
+  setRate(rate:VodRate):'accepted'|'unsupported'|'busy'|'failed'{const result=this.closing?'busy':this.media?.setRate(rate)??'busy';if(result==='accepted')this.rate=rate;return result;}
   close():Promise<MediaClosure>{
     if(!this.closing)this.closing=Promise.resolve().then(async()=>{
       this.controller.abort();await this.loading;if(this.media)return this.media.close();

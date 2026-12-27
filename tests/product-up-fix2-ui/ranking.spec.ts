@@ -47,3 +47,17 @@ test('ADR-117 as a guest, 排行榜 is read anonymously after 热门 and a refus
  const order=(await sent(page)).filter(op=>['guest-popular','public-ranking'].includes(op));
  expect(order[0]).toBe('guest-popular');expect(order.filter(op=>op==='public-ranking')).toHaveLength(1);expect(c.publicReads()).toBe(0);expect(errors).toEqual([]);
 });
+test('R16 going down and up a long list, every row in view is there before it is needed and nothing moves by itself',async({page})=>{
+ await routes(page);await page.route('**/public-read/probe.js',r=>r.fulfill({contentType:'text/javascript',body:publicRead('normal').replace("length:12},(_,i)=>({bvid:'BV1RS'","length:60},(_,i)=>({bvid:'BV1RS'")}));
+ await librarySetup(page);await page.locator('[data-focus-id=launch-account-bili_101]').click();await page.locator('[data-focus-id=shelf-more-ranking]').click();
+ const cards=page.locator('#pages [data-focus-id^=home-card-]');await expect(cards.first()).toContainText('会话排行 1');await cards.first().focus();await expect(cards).toHaveCount(12);
+ // In every frame: the tops of the list's rows on the screen, next to the row with the focus.
+ await page.evaluate(()=>{const w=window as unknown as {gaps:string[]};w.gaps=[];let last='',steady=0;const tick=()=>{const a=document.activeElement as HTMLElement,grid=a.closest('.tv-stream-grid');if(grid){
+   const rows=[...new Set([...grid.querySelectorAll<HTMLElement>(':scope>button')].map(b=>b.offsetTop))],scroll=document.querySelector('#pages')!.scrollTop,top=grid.getBoundingClientRect().top-(grid as HTMLElement).offsetTop,stride=rows[1]!-rows[0]!,own=rows.indexOf(a.offsetTop),n=Number(a.dataset.streamPage);
+   const seen=(i:number)=>{const y=a.offsetTop+i*stride+top;return y+stride>40&&y<innerHeight-40;};
+   for(let i=-3;i<=3;i++)if(n+i>=1&&n+i<=15&&seen(i)&&rows[own+i]===undefined)w.gaps.push(`${a.dataset.focusId} row ${i} missing`);
+   const at=`${a.dataset.focusId}|${Math.round(a.getBoundingClientRect().top/12)}|${Math.round(scroll)}`;if(at.split('|')[0]===last.split('|')[0]&&at!==last&&++steady>1)w.gaps.push(`${last} moved to ${at}`);else if(at.split('|')[0]!==last.split('|')[0])steady=0;last=at;}
+  requestAnimationFrame(tick);};requestAnimationFrame(tick);});
+ for(const key of [...Array(10).fill('ArrowDown'),...Array(9).fill('ArrowUp')]){await page.keyboard.press(key);await page.waitForTimeout(180);}
+ await expect(cards.first()).toContainText('会话排行 5');expect(await page.evaluate(()=>(window as unknown as {gaps:string[]}).gaps)).toEqual([]);
+});

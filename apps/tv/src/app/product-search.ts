@@ -52,9 +52,6 @@ export function productSearch(owner: ResourceOwner, shell: TvShell, memory: Sear
   title.textContent = '搜索';
   title.id = 'tv-search-title';
   node.setAttribute('aria-labelledby', title.id);
-  const lead = document.createElement('p');
-  lead.className = 'tv-eyebrow';
-  lead.textContent = '视频、UP主、番剧影视';
   const tools = document.createElement('div');
   tools.className = 'tv-search-actions';
   const tabs = document.createElement('div');
@@ -271,8 +268,8 @@ export function productSearch(owner: ResourceOwner, shell: TvShell, memory: Sear
       row.lastElementChild!.replaceWith(...cards, all); wire();
     }
   }
-  if (pad) { const main = document.createElement('div'), split = document.createElement('div'); main.className = 'tv-search-main'; split.className = 'tv-search-split'; main.append(tools, tabs, status, recent, mixed, grid, paging); split.append(pad.node, main); node.append(lead, title, split); }
-  else node.append(lead, title, tools, tabs, status, mixed, grid, paging);
+  if (pad) { const main = document.createElement('div'), split = document.createElement('div'); main.className = 'tv-search-main'; split.className = 'tv-search-split'; main.append(tools, tabs, status, recent, mixed, grid, paging); split.append(pad.node, main); node.append(title, split); }
+  else node.append(title, tools, tabs, status, mixed, grid, paging);
   controls();
   void read(memory.pages[memory.type] ?? 1);
   return node;

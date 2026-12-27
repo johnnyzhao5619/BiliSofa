@@ -15,13 +15,16 @@ async function holdKernel(page:Page){
   window.Worker=class extends Native{constructor(url:string|URL,options?:WorkerOptions){super(url,options);if(/public-kernel-worker/.test(String(url)))lanes.add(this);}} as typeof Worker;
   Native.prototype.postMessage=function(this:Worker,...args:unknown[]){if(!open&&lanes.has(this)){held.push([this,args]);return;}return post.apply(this,args as [unknown]);};});
 }
-test('ADR-116 a snapshot shows at once without skeletons, then the fresh row replaces it once the focus leaves it (R16)',async({page})=>{
+test('ADR-116 a snapshot shows at once without skeletons, then the fresh row replaces it only once it is out of sight (R16)',async({page})=>{
  await seed(page,{popular:6});await holdKernel(page);const errors=await setup(page,false);
  const first=page.locator('.tv-shelf').first();await expect(page.locator(`[data-focus-id=shelf-popular-${card(0).bvid}]`)).toBeFocused();
  await expect(first.locator('.tv-card-skeleton')).toHaveCount(0);await expect(first.locator('.tv-card')).toHaveCount(6);
  await page.evaluate(()=>(window as unknown as {releaseLanes():void}).releaseLanes());
  await expect.poll(()=>page.evaluate(()=>localStorage.getItem('bilisofa.home-snapshot.v1')??'')).not.toContain('上次的视频');
  await expect(page.locator(`[data-focus-id=shelf-popular-${card(0).bvid}]`)).toBeFocused();await page.keyboard.press('ArrowDown');
+ // Still in view above the focus: it keeps its cards. Out of view it takes the new ones, and coming back finds them.
+ await expect(page.locator(`[data-focus-id=shelf-popular-${card(0).bvid}]`)).not.toBeFocused();await page.waitForTimeout(300);await expect(page.locator(`[data-focus-id=shelf-popular-${card(0).bvid}]`)).toHaveCount(1);
+ await page.locator('#pages').evaluate(n=>{const space=document.createElement('div');space.style.height='1200px';n.append(space);n.scrollTop=n.scrollHeight;});
  await expect(page.locator(`[data-focus-id=shelf-popular-${card(0).bvid}]`)).toHaveCount(0);await expect(first.locator('.tv-card').first()).not.toContainText('上次的视频');
  const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('bilisofa.home-snapshot.v1')??'{}'));
  expect(saved.shelves.popular.cards.length).toBeGreaterThan(0);expect(JSON.stringify(saved)).not.toContain('上次的视频');expect(errors).toEqual([]);

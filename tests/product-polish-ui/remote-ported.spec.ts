@@ -15,7 +15,7 @@ test('ADR-088 (0.46) FF/RW and hidden-layer Right commit one seek after idle; Up
  await mediaKey(page,417);await page.waitForTimeout(300);await mediaKey(page,417);await page.waitForTimeout(600);expect(await seeks(page)).toBe(before);await expect.poll(async()=>seeks(page),{timeout:3000}).toBe(before+1);
  await waitHidden(page);await page.keyboard.press('ArrowUp');await expect(page.getByRole('button',{name:'暂停 / 继续',exact:true})).toBeVisible();expect(await seeks(page)).toBe(before+1);
  await waitHidden(page);await page.keyboard.press('Enter');await expect.poll(async()=>(await snapshot(page)).state).toBe('PAUSED');await page.getByRole('button',{name:'暂停 / 继续',exact:true}).click();
- await waitHidden(page);await page.keyboard.press('ArrowLeft');await expect(page.locator('.tv-player-time')).toContainText('预览');await page.keyboard.press('Escape');await page.waitForTimeout(1800);expect(await seeks(page)).toBe(before+1);expect(errors).toEqual([]);
+ await waitHidden(page);await page.keyboard.press('ArrowLeft');await expect(page.locator('.tv-player-preview')).toContainText('预览');await page.keyboard.press('Escape');await page.waitForTimeout(1800);expect(await seeks(page)).toBe(before+1);expect(errors).toEqual([]);
 });
 test('ADR-088 (0.46) pickers open on the current choice from the ⚙ panel and the main row',async({page})=>{
  const errors=await start(page);await settings(page);await page.getByRole('button',{name:'画质 / 编码 / 音轨',exact:true}).click();

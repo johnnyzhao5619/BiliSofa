@@ -94,7 +94,7 @@ export interface PlayerBackend {
   // unchanged active state; timeout/unknown state requires owner cleanup.
   seek(timeMs: number): Promise<void>;
   /** Acknowledges a real backend command, never a measured effective rate. */
-  setRate?(rate: 1 | 2): 'accepted' | 'unsupported' | 'busy' | 'failed';
+  setRate?(rate: import('./vod-catalog.ts').VodRate): 'accepted' | 'unsupported' | 'busy' | 'failed';
   close(): void;
   screensaver(active: boolean): void;
 }

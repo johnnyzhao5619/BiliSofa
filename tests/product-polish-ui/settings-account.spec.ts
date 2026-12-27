@@ -1,9 +1,9 @@
 import {test,expect} from '@playwright/test';
 import {setup} from '../w04-media-ui/fixture.ts';
-// P1-2b (ADR-113 #4): the rail has seven destinations; the account is Settings' first group, and the account route opens it.
-test('P1-2b the rail lists seven destinations without 账号; 设置 opens on its account group',async({page})=>{
+// P1-2b (ADR-113 #4): the rail has eight destinations (我的 NAS since ADR-121); the account is Settings' first group, and the account route opens it.
+test('P1-2b the rail lists eight destinations without 账号; 设置 opens on its account group',async({page})=>{
  const errors=await setup(page,false);await expect(page.locator('[data-focus-id^=shelf-popular-]').first()).toBeFocused();
- await expect(page.locator('.tv-rail button')).toHaveText(['首页','搜索','关注','番剧影视','我的','投屏','设置']);await expect(page.locator('[data-focus-id=nav-account]')).toHaveCount(0);
+ await expect(page.locator('.tv-rail button')).toHaveText(['首页','搜索','关注','番剧影视','我的','我的 NAS','投屏','设置']);await expect(page.locator('[data-focus-id=nav-account]')).toHaveCount(0);
  await page.locator('[data-focus-id=nav-settings]').click();
  await expect(page.locator('.tv-settings-nav button').first()).toHaveText('账号');await expect(page.locator('[data-focus-id=settings-section-account]')).toBeFocused();
  await expect(page.locator('#settings-pane-account')).toBeVisible();await expect(page.locator('#settings-pane-account [data-focus-id=guest]')).toBeVisible();

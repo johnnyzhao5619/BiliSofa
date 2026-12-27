@@ -1,5 +1,5 @@
 import {publicArtwork} from './public-artwork.ts';
-import {line,seconds} from './list-rows.ts';
+import {line,seconds,wholeRows} from './list-rows.ts';
 import {DomainError,record} from '../../contracts/src/index.ts';
 import {parseRecommendationCard,RecommendationReadError,type RecommendationBatch,type RecommendationCard,type RecommendationPage} from '../../contracts/src/recommendations.ts';
 /** Source-only fields never reach UI; ignores advertisements/non-VOD cards. */
@@ -22,16 +22,16 @@ export function parseRecommendationBody(raw:string,uid:string):RecommendationBat
 }
 /** Bounded page window; previous pages are source snapshots, never refetched. */
 export class RecommendationWindow{
- private pages:RecommendationCard[][]=[];private first=1;private end=false;private omitted=0;
+ private pages:RecommendationCard[][]=[];private waiting:RecommendationCard[]=[];private first=1;private end=false;private omitted=0;
  get nextPage():number{return this.first+this.pages.length;}
  has(page:number):boolean{return page>=this.first&&page<this.nextPage;}
  append(batch:RecommendationBatch):void{
-  const seen=new Set(this.pages.flat().map(c=>c.bvid)),novel=batch.items.filter(c=>!seen.has(c.bvid));
+  const seen=new Set([...this.pages.flat(),...this.waiting].map(c=>c.bvid)),novel=batch.items.filter(c=>!seen.has(c.bvid));
   if(!novel.length&&batch.sourceCount>0)throw new RecommendationReadError(batch.items.length?'recommend.repeated_batch':'recommend.no_video','invalid');
   this.omitted=batch.omitted;this.end=batch.sourceCount===0;
-  for(let i=0;i<novel.length;i+=4)this.pages.push(novel.slice(i,i+4));
+  const {rows,waiting}=wholeRows(this.waiting,novel,this.end);this.pages.push(...rows);this.waiting=waiting;
   while(this.pages.length>32){this.pages.shift();this.first++;}
  }
  page(page:number):RecommendationPage{if(!this.has(page)&&!(this.end&&page===this.nextPage))throw new DomainError('invalid');return {page,firstPage:this.first,items:(this.pages[page-this.first]??[]).map(c=>({...c})),noMore:this.end&&page>=this.nextPage-1,omitted:this.omitted};}
- clear():void{this.pages=[];this.first=1;this.end=false;this.omitted=0;}
+ clear():void{this.pages=[];this.waiting=[];this.first=1;this.end=false;this.omitted=0;}
 }

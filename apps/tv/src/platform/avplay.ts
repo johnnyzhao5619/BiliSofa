@@ -1,11 +1,13 @@
+import { VOD_RATES, type VodRate } from '../../../../packages/contracts/src/vod-catalog.ts';
 import { DomainError, type MediaSource, type PlayerBackend, type ErrorCode } from '../../../../packages/contracts/src/index.ts';
 import { MAX_MEDIA_MS } from '../../../../packages/contracts/src/media-limits.ts';
 
 export interface AvplayApi {
   getState(): 'NONE' | 'IDLE' | 'READY' | 'PLAYING' | 'PAUSED';
   open(url: string): void;
-  setListener(listener: { oncurrentplaytime?: (timeMs: number) => void; onstreamcompleted?: () => void; onerror?: (value?: unknown) => void; onbufferingstart?: () => void; onbufferingcomplete?: () => void }): void;
+  setListener(listener: { oncurrentplaytime?: (timeMs: number) => void; onstreamcompleted?: () => void; onerror?: (value?: unknown) => void; onbufferingstart?: () => void; onbufferingcomplete?: () => void; onsubtitlechange?: (duration: unknown, text: unknown, type: unknown) => void }): void;
   setDisplayRect(x: number, y: number, width: number, height: number): void;
+  setDisplayMethod?(mode: 'PLAYER_DISPLAY_MODE_LETTER_BOX' | 'PLAYER_DISPLAY_MODE_FULL_SCREEN'): void;
   prepareAsync(success: () => void, error: (value?: unknown) => void): void;
   play(): void;
   pause(): void;
@@ -14,12 +16,16 @@ export interface AvplayApi {
   setBufferingParam?(option: 'PLAYER_BUFFER_FOR_PLAY' | 'PLAYER_BUFFER_FOR_RESUME', unit: 'PLAYER_BUFFER_SIZE_IN_SECOND', seconds: number): void;
   setTimeoutForBuffering?(seconds: number): void;
   getDuration?(): number;
-  getTotalTrackInfo?(): { type?: unknown }[];
-  getCurrentStreamInfo?(): { type?: unknown; extra_info?: unknown }[];
+  getTotalTrackInfo?(): { type?: unknown; index?: unknown; extra_info?: unknown }[];
+  getCurrentStreamInfo?(): { type?: unknown; index?: unknown; extra_info?: unknown }[];
+  setSelectTrack?(type: TrackType, index: number): void;
   setSpeed?(rate: number): void;
   stop(): void;
   close(): void;
 }
+export type TrackType = 'AUDIO' | 'TEXT';
+/** A track inside a file that AVPlay opens by itself (NAS, ADR-121). */
+export interface FileTrack { index: number; language: string; codec: string; channels: number; selected: boolean; }
 export interface ScreenSaverApi {
   AppCommonScreenSaverState: { SCREEN_SAVER_ON: number; SCREEN_SAVER_OFF: number };
   setScreenSaver(state: number, success: () => void, error: () => void): void;
@@ -39,10 +45,15 @@ export class AvplayBackend implements PlayerBackend {
   // Logical pause can hold a completed prebuffer in SDK IDLE/READY without play.
   private heldForResume = false;
   private prebufferComplete = false;
+  /** ADR-121: text subtitles inside a file, one line at a time; set before prepare. Image subtitles carry no text. */
+  onSubtitle: ((text: string, durationMs: number) => void) | undefined;
+  private readonly chosen = new Map<TrackType, number>();
+  private reselect = false;
+  private fill = false;
   bufferingSummary(): string { return this.bufferingConfigured ? 'avplay.buffer_play4_resume4_timeout10' : 'avplay.buffer_default'; }
   // Setter acceptance and measured effective rate/audio remain separate facts.
-  setRate(rate: 1 | 2): 'accepted' | 'unsupported' | 'busy' | 'failed' {
-    if (rate !== 1 && rate !== 2 || !this.binding || this.binding.source.kind !== 'vod' || this.pending.size || this.buffering || this.heldForResume || this.prebufferComplete) return 'busy';
+  setRate(rate: VodRate): 'accepted' | 'unsupported' | 'busy' | 'failed' {
+    if (!VOD_RATES.includes(rate) || !this.binding || this.binding.source.kind !== 'vod' || this.pending.size || this.buffering || this.heldForResume || this.prebufferComplete) return 'busy';
     try {
       if (this.api.getState() !== 'PLAYING') return 'busy';
       if (!this.api.setSpeed) return 'unsupported';
@@ -52,7 +63,7 @@ export class AvplayBackend implements PlayerBackend {
       return this.failure === 'avplay.rate_notsupportederror' ? 'unsupported' : 'failed';
     }
   }
-  setProbeRate(rate: 1 | 2): 'accepted' | 'unsupported' | 'busy' | 'failed' { return this.setRate(rate); }
+  setProbeRate(rate: VodRate): 'accepted' | 'unsupported' | 'busy' | 'failed' { return this.setRate(rate); }
   private seekTarget: number | undefined;
   private seekTargetSeen = false;
   private operation: 'prepare' | 'seek' | 'seek_restart' | 'playback' = 'prepare';
@@ -83,6 +94,7 @@ export class AvplayBackend implements PlayerBackend {
   get startsAt(): boolean { return typeof this.api.setStreamingProperty === 'function'; }
   prepare(source: MediaSource, onTime: (timeMs: number) => void, onEnd: () => void, onError: () => void, startMs?: number): Promise<void> {
     // ADR-110: a resume opens at its position with PREBUFFER_MODE (the restart-seek path) when the SDK has the property.
+    this.chosen.clear();
     return this.prepareAt(source, onTime, onEnd, onError, startMs !== undefined && startMs > 0 && this.api.setStreamingProperty ? startMs : undefined);
   }
   private prepareAt(source: MediaSource, onTime: (ms: number) => void, onEnd: () => void, onError: () => void, startMs?: number): Promise<void> {
@@ -103,6 +115,7 @@ export class AvplayBackend implements PlayerBackend {
         onbufferingstart: () => { if (epoch === this.epoch) this.buffering = true; },
         onbufferingcomplete: () => { if (epoch === this.epoch) this.buffering = false; },
         onstreamcompleted: () => { if (epoch === this.epoch) onEnd(); },
+        ...(this.onSubtitle ? { onsubtitlechange: (duration: unknown, text: unknown, type: unknown) => { if (epoch === this.epoch && String(type ?? '0') === '0' && typeof text === 'string') this.onSubtitle?.(text.slice(0, 2000), Number(duration) || 0); } } : {}),
         onerror: value => { if (epoch === this.epoch) { this.noteFailure(value, `avplay.${this.operation}_event_`); reject(new DomainError('network')); onError(); } },
       });
       this.failure = `avplay.${operation}_display_failed`; this.api.setDisplayRect(0, 0, 1920, 1080);
@@ -174,6 +187,8 @@ export class AvplayBackend implements PlayerBackend {
     this.api.play();
     if (this.api.getState() !== 'PLAYING') throw new DomainError('network');
     this.heldForResume = false; this.prebufferComplete = false;
+    // A restart seek opens the file again with its default tracks.
+    if (this.reselect) { this.reselect = false; if (this.fill) this.setFill(true); for (const [type, index] of this.chosen) try { this.api.setSelectTrack?.(type, index); } catch { /* the default track keeps playing */ } }
   }
   pause(): void {
     if (this.api.getState() !== 'PLAYING') return;
@@ -222,6 +237,7 @@ export class AvplayBackend implements PlayerBackend {
     try {
       await preparation;
       if (epoch !== this.epoch) throw new DomainError('cancelled');
+      this.reselect = this.chosen.size > 0 || this.fill;
       if (resume) {
         this.failure = 'avplay.seek_restart_play_failed'; this.play(); this.screensaver(false);
         this.failure = 'avplay.seek_restart_started' + this.seekFacts();
@@ -239,6 +255,37 @@ export class AvplayBackend implements PlayerBackend {
   durationMs(): number {
     if (this.pending.size || this.prebufferComplete) return 0;
     try { const n = this.api.getDuration?.(); return typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= MAX_MEDIA_MS ? Math.floor(n) : 0; } catch { return 0; }
+  }
+  /** Tracks of a playing or paused file; empty while AVPlay cannot tell. Only checked, bounded fields leave here. */
+  fileTracks(type: TrackType): FileTrack[] {
+    try {
+      if (this.pending.size || !['PLAYING', 'PAUSED'].includes(this.api.getState())) return [];
+      const all = this.api.getTotalTrackInfo?.(), now = this.api.getCurrentStreamInfo?.() ?? [];
+      if (!Array.isArray(all) || all.length > 64) return [];
+      const current = this.chosen.get(type) ?? now.find(t => t?.type === type)?.index;
+      return all.filter(t => t?.type === type && Number.isSafeInteger(t.index)).map(t => {
+        let info: Record<string, unknown> = {};
+        try { const value: unknown = typeof t.extra_info === 'string' && t.extra_info.length <= 4096 ? JSON.parse(t.extra_info) : undefined; if (value && typeof value === 'object') info = value as Record<string, unknown>; } catch { /* the index alone still selects it */ }
+        const word = (raw: unknown) => { const value = typeof raw === 'string' ? raw.trim() : ''; return /^[A-Za-z0-9_.-]{1,16}$/.test(value) ? value.toLowerCase() : ''; };
+        const channels = Number(info.channels);
+        return { index: Number(t.index), language: word(info.language) || word(info.track_lang), codec: word(typeof info.fourCC === 'string' ? info.fourCC.replace(/^(?:audio|text)\/(?:x-)?/i, '') : ''), channels: Number.isSafeInteger(channels) && channels > 0 && channels <= 32 ? channels : 0, selected: Number(t.index) === Number(current) };
+      });
+    } catch { return []; }
+  }
+  /** Fills the screen or keeps the picture's own shape; a restart seek keeps the choice. */
+  setFill(fill: boolean): boolean {
+    if (!this.api.setDisplayMethod || this.pending.size) return false;
+    try { this.api.setDisplayMethod(fill ? 'PLAYER_DISPLAY_MODE_FULL_SCREEN' : 'PLAYER_DISPLAY_MODE_LETTER_BOX'); this.fill = fill; return true; } catch { return false; }
+  }
+  /** SDK rule: an audio track changes only while playing, a text track also while paused. */
+  selectTrack(type: TrackType, index: number): 'accepted' | 'busy' | 'failed' {
+    if (!this.api.setSelectTrack) return 'failed';
+    if (this.pending.size || this.prebufferComplete) return 'busy';
+    try {
+      const state = this.api.getState();
+      if (state !== 'PLAYING' && !(type === 'TEXT' && state === 'PAUSED')) return 'busy';
+      this.api.setSelectTrack(type, index); this.chosen.set(type, index); return 'accepted';
+    } catch { return 'failed'; }
   }
   trackSummary(): string {
     try {

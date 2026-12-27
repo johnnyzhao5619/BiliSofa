@@ -13,12 +13,12 @@ import {mediaFailureFeedback} from './media-failure-feedback.ts';
 import type {AppDiagnostics} from './app-diagnostics.ts';
 import type {TvShell} from './tv-shell.ts';
 /** An explicit run owns an immutable queue snapshot and one global decoder at a time. */
-export function queuePlayback(shell:TvShell,items:QueueItem[],index:number,continuous:boolean,profile:ProfileStore,diagnostics:AppDiagnostics,feedback:HTMLElement,vod?:{caps:VodCapabilities;open():Promise<VodAccess>}):void{
+export function queuePlayback(shell:TvShell,items:QueueItem[],index:number,continuous:boolean,profile:ProfileStore,diagnostics:AppDiagnostics,feedback:HTMLElement,vod?:{caps:VodCapabilities;open():Promise<VodAccess>},label='本机队列'):void{
  if(vod){
   // Keep the immutable queue and original source order, but use the complete VOD
   // workspace. Each successor waits for this modal's real resource closure.
   const snapshot=items.map(item=>({...item})),item=snapshot[index];if(!item||snapshot.length>64)throw new DomainError('invalid');
-  shell.openModal('queue-playback',owner=>{let advancing=false;return vodWorkspace(owner,shell,feedback,{bvid:item.bvid,part:queuePart(item)},profile,diagnostics,vod.caps,()=>vod.open(),source=>createGuestProbePlayer(source.url),undefined,false,undefined,{label:`本机队列 ${index+1}/${snapshot.length}`,continuous,...(index+1<snapshot.length?{next:(continueQueue:boolean)=>{if(advancing||owner.signal.aborted)return;advancing=true;void shell.closeOwnedModal(owner).then(()=>{if(!shell.restartRequired)queuePlayback(shell,snapshot,index+1,continueQueue,profile,diagnostics,feedback,vod);});}}:{})});},'vod-back');return;
+  shell.openModal('queue-playback',owner=>{let advancing=false;return vodWorkspace(owner,shell,feedback,{bvid:item.bvid,part:queuePart(item)},profile,diagnostics,vod.caps,()=>vod.open(),source=>createGuestProbePlayer(source.url),undefined,false,undefined,{label:`${label} ${index+1}/${snapshot.length}`,continuous,...(index+1<snapshot.length?{next:(continueQueue:boolean)=>{if(advancing||owner.signal.aborted)return;advancing=true;void shell.closeOwnedModal(owner).then(()=>{if(!shell.restartRequired)queuePlayback(shell,snapshot,index+1,continueQueue,profile,diagnostics,feedback,vod,label);});}}:{})});},'vod-back');return;
  }
  shell.openModal('queue-playback',owner=>{
   const modal=document.createElement('section');modal.className='media-panel';const heading=document.createElement('h2'),timeline=document.createElement('p'),status=document.createElement('p'),controls=document.createElement('div'),resume=document.createElement('div');heading.id='queue-media-heading';modal.setAttribute('aria-labelledby',heading.id);timeline.setAttribute('role','timer');timeline.setAttribute('aria-live','off');status.setAttribute('role','status');

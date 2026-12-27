@@ -1,7 +1,8 @@
 import { finite } from '../../contracts/src/index.ts';
+import type { VodRate } from '../../contracts/src/vod-catalog.ts';
 import { MAX_MEDIA_MS } from '../../contracts/src/media-limits.ts';
 
-export interface OverlayClockSample { source: string; timeMs: number; durationMs: number; playing: boolean; seeking: boolean; buffering: boolean; rate: 1 | 2; }
+export interface OverlayClockSample { source: string; timeMs: number; durationMs: number; playing: boolean; seeking: boolean; buffering: boolean; rate: VodRate; }
 /** Visual motion only. Decoder ticks remain authoritative for subtitles,
  * persisted progress and commands. Never extrapolate through an unbounded stall. */
 export class OverlayMotionClock {

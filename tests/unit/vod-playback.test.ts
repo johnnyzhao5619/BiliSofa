@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { VodPlayback, type VodMedia } from '../../packages/media/src/vod-playback.ts';
 import type { MediaClosure, MediaOutcome, MediaSnapshot } from '../../packages/media/src/session.ts';
-import type { VodChoice, VodItem } from '../../packages/contracts/src/vod-catalog.ts';
+import type { VodRate, VodChoice, VodItem } from '../../packages/contracts/src/vod-catalog.ts';
 const clean: MediaClosure = { closed: true, decoderClosed: true, transportClosed: true };
 const items: VodItem[] = [1, 2].map(part => ({ bvid: 'BV0000000001', part, title: `合成P${part}`, durationMs: 80000 }));
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -17,11 +17,12 @@ function harness() {
     paused = false;
     choice: VodChoice | undefined;
     item!: VodItem;
-    start(at = 0, paused = false) { this.at = at; this.paused = paused; }
+    rate = 0;
+    start(at = 0, paused = false, rate = 1) { this.at = at; this.paused = paused; this.rate = rate; }
     snapshot() { return { ...this.state }; }
     toggle() {}
     async seek(_ms: number) {}
-    setRate(_rate: 1 | 2) { return 'accepted' as const; }
+    setRate(_rate: VodRate) { return 'accepted' as const; }
     close() { this.closed = true; return this.gate; }
   }
   const player = new VodPlayback(items, 0, (item, choice, done) => {
@@ -39,6 +40,7 @@ test('F06 track switching waits old native/decoder closure and preserves actual 
   assert.equal(h.media.length, 2); assert.equal(h.media[1]!.at, 23000); assert.equal(h.media[1]!.paused, true);
   assert.deepEqual(h.media[1]!.choice, { catalogId: 'a'.repeat(32), videoKey: 'v1', audioKey: 'a0' });
   h.media[0]!.done('ended', clean); await turn(); assert.equal(h.media.length, 2); assert.deepEqual(h.outcomes, []);
+  assert.equal(h.media[1]!.rate, 1); h.player.setRate(1.5); await h.player.select(1); assert.equal(h.media[2]!.rate, 1.5); // ADR-122
   await h.player.close();
 });
 test('F06 closure uncertainty is sticky and prevents both manual replacement and repeat even after a late successful close', async () => {

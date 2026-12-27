@@ -1,0 +1,29 @@
+{
+  "packages": [
+    {
+      "name": "@mediabunny/dts",
+      "version": "1.66.8",
+      "source": "https://github.com/Vanilagy/mediabunny",
+      "registryIntegrity": "sha512-Yu0MnOX4z+oQYx1ZRwpNBUMcwKIGuJJhnW+GIbmNLcDhMYNg3rxZU45/I4zd3m5zwU1VYhiVjKa9T0Wg5aRBZg==",
+      "runtime": "dist/modules/build/dts.js",
+      "runtimeSha256": "27120af932412ea62ca09da2faace824ed6ef1ca246db27584825f7036873b58",
+      "wasmSha256": "28f303f4c116ac74e9b1671ba579a5377f7c5c921437ab783be5779f22e8f48b",
+      "ffmpegCommit": "60a2818f76dcd1fee3155b1791304af104a0fc1b"
+    },
+    {
+      "name": "@mediabunny/ac3",
+      "version": "1.66.8",
+      "source": "https://github.com/Vanilagy/mediabunny",
+      "registryIntegrity": "sha512-CCQPIRmLTiWP0/uNpc4N69o65bsYPm6XKDSZD7gh9sUBCEg6QyEBPWQQatv8QELILvYujeV1uM8xawqSnc6CDQ==",
+      "runtime": "dist/modules/build/ac3.js",
+      "runtimeSha256": "6c20a6dce6b9d674dddf47578dce94f756479a164cecfcaa22d85e22905fe745",
+      "wasmSha256": "490fb5ba2d4e0dd8d49762f969e831191c1f2ad636b0658fea44e6950893a1d2",
+      "ffmpegCommit": "60a2818f76dcd1fee3155b1791304af104a0fc1b"
+    }
+  ],
+  "licenses": {
+    "mediabunny-MPL-2.0.txt": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04",
+    "FFmpeg-LGPL-2.1.txt": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
+    "FFmpeg-LICENSE.md": "e6dc72d5665a1ebd6dcc841de59278dad4ca77ecc47b03f1064a55c3e9ea8bb8"
+  }
+}

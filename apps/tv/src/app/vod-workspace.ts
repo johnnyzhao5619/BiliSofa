@@ -1,5 +1,6 @@
+import { openRatePicker } from './rate-picker.ts';
 import {PlayerInteractions,actionValue} from './player-interactions.ts';
-import {PlayerPresentation,ICONS,setLabel,setIcon} from './player-presentation.ts';
+import {PlayerPresentation,ICONS,openPlayerSettings,setLabel,setIcon} from './player-presentation.ts';
 import {setAttr,setDisabled,setHidden,setText} from '../ui/dom-write.ts';
 import {rememberResume,forgetResume} from './resume-memory.ts';
 import {SeekGesture} from '../../../../packages/media/src/seek-acceleration.ts';
@@ -106,16 +107,7 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
   // The workspace chains the next item itself after a countdown (ADR-090), so the player never sequences.
   const continuousButton = button('vod-continuous', '连播：关闭', () => { continuous = !continuous; if (!queueNavigation && profile.rememberContinuous?.(continuous) !== 'saved') feedback.textContent = '连播设置本次已生效，可能未保存；下次播放时请再确认'; if (!continuous) clearNextUp(); player?.mode(false, repeat); update(); });
   const repeatButton = button('vod-repeat', '循环：关闭', () => { repeat = repeat === 'off' ? 'one' : repeat === 'one' ? queueNavigation?'off':'all' : 'off'; player?.mode(false, repeat); update(); });
-  const rate = button('vod-rate', '倍速：1×', () => {
-    ratePicker();return;
-  });
-  function ratePicker(){
-    shell.openModal('vod-rate-picker',child=>{
-      const n=document.createElement('section');n.className='vod-picker vod-rate-picker';const h=document.createElement('h2');h.textContent='播放倍速';const note=document.createElement('p');note.textContent='选择后立即生效。更多倍速暂不可用。';const grid=document.createElement('div');grid.className='vod-grid vod-rate-list';grid.setAttribute('role','radiogroup');grid.setAttribute('aria-label','播放倍速');
-      n.append(h,note,grid);
-      for(const value of ([1,2])){const supported=(value===1||value===2)&&caps.rates.includes(value);const b=button('vod-rate-'+String(value).replace('.','_'),`${value===1?'正常 (1×)':value+'×'}${!supported?' · 暂不可用':''}`,()=>{if(child.signal.aborted||owner.signal.aborted)return;const result=player?.setRate(value as 1|2);if(result==='accepted'){advice='';void shell.back();}else{note.textContent=result==='unsupported'?'此码流不支持所选倍速；保持原倍速':'当前暂不能调整倍速；保持原倍速';}update();});b.disabled=!supported;b.setAttribute('role','radio');b.setAttribute('aria-checked',String(value===(player?.snapshot().media?.acceptedRate??1)));b.setAttribute('aria-pressed',String(value===(player?.snapshot().media?.acceptedRate??1)));grid.append(b);}return n;
-    },'vod-rate-'+(player?.snapshot().media?.acceptedRate??1));
-  }
+  const rate = button('vod-rate', '倍速：1×', () => openRatePicker(shell, caps.rates, player?.snapshot().media?.acceptedRate ?? 1, value => { const result = player?.setRate(value) ?? 'busy'; if (result === 'accepted') advice = ''; update(); return result; }));
   const replay = button('vod-replay', '从头重播', () => { const s = player?.snapshot(); if (s) void select(s.index); });
   const enqueue = button('vod-enqueue', '加入当前分P到本机队列', () => {
     const item = player?.snapshot().item;
@@ -130,11 +122,11 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
   // Back already hides the layer; the extra button only cost a focus stop.
   const hide = button('vod-hide-controls', '隐藏控制栏', () => { controlLayer?.hide(); }); hide.hidden = true;
   toggle.dataset.ariaFixed = '1'; toggle.setAttribute('aria-label', '暂停 / 继续'); overlaySettings.textContent = '字幕'; overlaySettings.dataset.ariaFixed = '1'; overlaySettings.setAttribute('aria-label', '字幕设置'); interactions.textContent = '收藏夹';
-  controls.append(back, replay, toggle, previous, next, parts, danmaku, overlaySettings, comments, like, follow, watch, earlier, later, commit, cancel, tracks, danmakuSettings, rate, continuousButton, repeatButton, collection, interactions, enqueue, hide);
+  controls.append(back, replay, previous, toggle, next, parts, danmaku, overlaySettings, comments, like, follow, watch, earlier, later, commit, cancel, tracks, danmakuSettings, rate, continuousButton, repeatButton, collection, interactions, enqueue, hide);
   content.append(title, timeline, status, resume, controls); panel.append(content, wake);
   const primaryIds = ['vod-back','vod-replay','vod-toggle','vod-previous','vod-next','vod-parts','vod-overlay-dm','vod-overlays','vod-comments','vod-action-like','vod-action-follow','vod-action-watch-later','vod-earlier','vod-later','vod-seek-confirm','vod-seek-cancel'];
   // ADR-113: Down on the main row opens 画质 · 倍速 · 弹幕 · 字幕 · 连播; ⚙ keeps every setting.
-  const polish = { openSettings: settingsPanel, quick: [{ id: 'vod-tracks', label: '画质', picker: true, icon: ICONS.quality }, { id: 'vod-rate', picker: true, icon: ICONS.rate }, { id: 'vod-overlay-dm', icon: ICONS.danmaku }, { id: 'vod-overlays', label: '字幕', picker: true, icon: ICONS.subtitles }, { id: 'vod-continuous', icon: ICONS.repeat }], icons: { 'vod-toggle': ICONS.pause, 'vod-previous': ICONS.previous, 'vod-next': ICONS.next, 'vod-parts': ICONS.parts, 'vod-overlay-dm': ICONS.danmaku, 'vod-overlays': ICONS.subtitles, 'vod-comments': ICONS.comments, 'vod-action-like': ICONS.like, 'vod-action-follow': ICONS.follow, 'vod-action-watch-later': ICONS.later }, iconOnly: ['vod-action-like', 'vod-action-follow', 'vod-action-watch-later'] };
+  const polish = { openSettings: (buttons: HTMLButtonElement[]) => openPlayerSettings(shell, buttons), quick: [{ id: 'vod-tracks', label: '画质', picker: true, icon: ICONS.quality }, { id: 'vod-rate', picker: true, icon: ICONS.rate }, { id: 'vod-overlay-dm', icon: ICONS.danmaku }, { id: 'vod-overlays', label: '字幕', picker: true, icon: ICONS.subtitles }, { id: 'vod-continuous', icon: ICONS.repeat }], icons: { 'vod-toggle': ICONS.pause, 'vod-previous': ICONS.previous, 'vod-next': ICONS.next, 'vod-parts': ICONS.parts, 'vod-overlay-dm': ICONS.danmaku, 'vod-overlays': ICONS.subtitles, 'vod-comments': ICONS.comments, 'vod-action-like': ICONS.like, 'vod-action-follow': ICONS.follow, 'vod-action-watch-later': ICONS.later }, iconOnly: ['vod-previous', 'vod-toggle', 'vod-next', 'vod-action-like', 'vod-action-follow', 'vod-action-watch-later'] };
   presentation=new PlayerPresentation(owner,panel,title,timeline,status,controls,primaryIds,{preview:delta=>{if(!earlier.disabled){preview.move(delta);if(autoSeek)arm();update();}},confirm:()=>{if(!commit.disabled)commit.click();},target:()=>preview.targetMs,stepMs:step},resume,polish);
   shell.modalInput(owner, { back() { if (nextUp?.active) { cancelNextUp(); return true; } if (preview.targetMs !== undefined) { disarm(); preview.cancel(); update(); return true; } if(presentation?.back())return true;return controlLayer?.back() ?? false; }, key(event) { return controlLayer?.key(event)||presentation?.key(event)||false; },
     media(command) {
@@ -317,17 +309,6 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
       }
       node.append(heading, paging, grid, goBack, tab, previous, nextPage); render(); return node;
     }, `vod-track-${snapshot.catalog.videos.findIndex(e => e.key === selected.videoKey) % 4 >= 0 ? snapshot.catalog.videos.findIndex(e => e.key === selected.videoKey) % 4 : 0}`);
-  }
-  /** ⚙ panel: secondary actions move in while open and return to the hidden row on close. */
-  function settingsPanel(buttons: HTMLButtonElement[]): void {
-    if (!buttons.length || owner.signal.aborted) return;
-    shell.openModal('player-settings', child => {
-      const node = document.createElement('section'), heading = document.createElement('h2'), list = document.createElement('div'), home = buttons[0]!.parentElement;
-      node.className = 'vod-picker player-settings'; heading.textContent = '设置'; list.className = 'player-settings-list';
-      buttons.forEach((b, i) => { b.dataset.up = buttons[i - 1]?.dataset.focusId ?? b.dataset.focusId; b.dataset.down = buttons[i + 1]?.dataset.focusId ?? b.dataset.focusId; b.dataset.left = b.dataset.right = b.dataset.focusId; });
-      list.append(...buttons); child.add('settings-return', () => { home?.append(...buttons); });
-      node.append(heading, list); return node;
-    }, buttons.find(b => !b.disabled)?.dataset.focusId);
   }
   let nextUp: Countdown | undefined;
   owner.add('vod-next-up', () => { nextUp?.cancel(); });

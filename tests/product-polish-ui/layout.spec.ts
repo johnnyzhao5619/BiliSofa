@@ -41,3 +41,9 @@ test('ADR-114 the backdrop is off (device check): no layer, even when a focused 
  await expect(page.locator('.tv-backdrop')).toHaveCount(0);
  await openDetail(page,cards.nth(1));await expect(page.locator('.tv-detail-page')).toBeVisible();await expect(page.locator('.tv-backdrop')).toHaveCount(0);expect(errors).toEqual([]);
 });
+test('ADR-127 the chosen tab and the focus are told apart, navigation tiles are whole, and the sign-in button stays readable under the focus',async({page})=>{
+ const errors=await setup(page,false);await expect(page.locator('[data-focus-id^=shelf-popular-]').first()).toBeFocused();const tile=page.locator('[data-focus-id=nav-home]'),rail=(await page.locator('.tv-rail').boundingBox())!,at=(await tile.boundingBox())!;expect(at.x+at.width).toBeLessThanOrEqual(rail.x+rail.width-12);
+ await page.locator('[data-focus-id=nav-following]').click();const login=page.locator('[data-focus-id=following-login]');await expect(login).toBeFocused();
+ expect(await login.evaluate(e=>{const s=getComputedStyle(e);return [s.backgroundColor,s.color];})).toEqual(['rgb(251, 114, 153)','rgb(12, 21, 36)']);
+ await page.locator('[data-focus-id=nav-library]').click();const chosen=page.locator('.tv-library-tabs [aria-pressed=true]');await expect(chosen).not.toBeFocused();expect(await chosen.evaluate(e=>getComputedStyle(e).boxShadow)).toContain('rgb(251, 114, 153)');expect(await chosen.evaluate(e=>getComputedStyle(e).outlineStyle)).toBe('none');expect(errors).toEqual([]);
+});

@@ -1,7 +1,8 @@
 import type { ProbeKeyManagerApi } from './keymanager-probe.ts';
 import { AvplayBackend, type AvplayApi, type ScreenSaverApi, type PreparationInitialization } from './avplay.ts';
 import { liveCdnUrl, liveRelayUrl } from '../../../../packages/contracts/src/live-probe.ts';
-import type { VodCapabilities } from '../../../../packages/contracts/src/vod-catalog.ts';
+import { VOD_RATES, type VodCapabilities } from '../../../../packages/contracts/src/vod-catalog.ts';
+import { nasUrl } from '../../../../packages/contracts/src/nas.ts';
 import type { MediaCommand } from '../ui/input.ts';
 interface ProductInfo { getModel(): string; getFirmware(): string; }
 interface InputDeviceKey { name: string; code: number; }
@@ -18,7 +19,7 @@ export function vodRuntimeStatus():VodRuntimeStatus {
   const api=platform.webapis?.avplay as Record<string,unknown>|undefined;
   const saver=platform.webapis?.appcommon as ScreenSaverApi|undefined;
   if(!api||['open','getState','setListener','setDisplayRect','prepareAsync','play','pause','seekTo','stop','close'].some(key=>typeof api[key]!=='function')||typeof saver?.setScreenSaver!=='function'||!saver.AppCommonScreenSaverState)return {kind:'unavailable',reason:'player_api_missing'};
-  return {kind:'available',capabilities:{video:['avc','hevc','av1'],audio:['aac','eac3','flac'],qualities:Array.from({length:127},(_,i)=>i+1),maxWidth:16384,maxHeight:8640,maxFps:240,rates:[1,2]}};
+  return {kind:'available',capabilities:{video:['avc','hevc','av1'],audio:['aac','eac3','flac'],qualities:Array.from({length:127},(_,i)=>i+1),maxWidth:16384,maxHeight:8640,maxFps:240,rates:VOD_RATES}};
 }
 export function vodCandidateCapabilities():VodCapabilities|undefined {
   const state=vodRuntimeStatus();return state.kind==='available'?state.capabilities:undefined;
@@ -102,6 +103,11 @@ export function createGuestProbePlayer(manifestUrl: string): AvplayBackend | und
 export function createCastProbePlayer(url: string, initialization?: PreparationInitialization): AvplayBackend | undefined {
   if (!/^http:\/\/127\.0\.0\.1:40324\/[a-f0-9]{32}\/cast\.mp4$/.test(url)) return undefined;
   return createLocalProbePlayer(url, true, initialization);
+}
+/** ADR-121: AVPlay reads the file from the viewer's NAS itself; only private hosts on the two DLNA ports pass. */
+export function createNasPlayer(url: string): AvplayBackend | undefined {
+  try { if (!/^http:\/\/127\.0\.0\.1:40326\/[a-f0-9]{32}\/video\.\w{1,5}$/.test(url) && nasUrl(url) !== url) return undefined; } catch { return undefined; }
+  return createLocalProbePlayer(url, true);
 }
 export function createProbePlayer(): AvplayBackend | undefined { return createLocalProbePlayer('http://127.0.0.1:40323/probe.mpd'); }
 // Private fixed-room preflight result only; SDK owns subsequent HLS networking.

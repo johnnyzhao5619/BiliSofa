@@ -1,4 +1,5 @@
 import {InteractionRuntime} from './interaction-runtime.ts';
+import {wholeRows} from '../../../../packages/bili-client/src/list-rows.ts';
 import {RecommendationWindow} from '../../../../packages/bili-client/src/recommendations.ts';
 import {noteListSkips} from './list-skips.ts';
 import {parseRecommendationQuery,parseRecommendationRequest,parseRecommendationResult,RecommendationReadError,type RecommendationRequest} from '../../../../packages/contracts/src/recommendations.ts';
@@ -42,17 +43,17 @@ export function accountRuntime(account:PrivateAccount,kernel=takeAccountKernel()
   });
  }
  const initial=()=>({max:'0',viewAtSec:0,business:''} as const);
- let historyCursor:HistoryCursor=initial(),historyPages:HistoryCard[][]=[],historyEnded=false,historyGeneration:number|undefined;
+ let historyCursor:HistoryCursor=initial(),historyPages:HistoryCard[][]=[],historyWaiting:HistoryCard[]=[],historyEnded=false,historyGeneration:number|undefined;
  const seen=new Set<string>();
- let followOffset='',followPages:FollowUpdate[][]=[],followEnded=false,followGeneration:number|undefined;
+ let followOffset='',followPages:FollowUpdate[][]=[],followWaiting:FollowUpdate[]=[],followEnded=false,followGeneration:number|undefined;
  const followSeen=new Set<string>();
- function resetFollow(){followOffset='';followPages=[];followEnded=false;followGeneration=undefined;followSeen.clear();followSeen.add('');}
+ function resetFollow(){followOffset='';followPages=[];followWaiting=[];followEnded=false;followGeneration=undefined;followSeen.clear();followSeen.add('');}
  let favoriteFolders:PrivateFavoriteFolder[]|undefined,favoriteTotal=0,favoriteGeneration:number|undefined,favoriteRevision=0;
  function resetFavorites(){favoriteFolders=undefined;favoriteTotal=0;favoriteGeneration=undefined;favoriteRevision++;}
  let unkeyed=0;const loose=()=>'x'+(++unkeyed);
  const watchPages=new BatchedPages<WatchLaterCard>(c=>c.bvid??loose(),0,4,5,4,Date.now,120000),favoritePages=new BatchedPages<FavoriteItem>(c=>c.bvid??loose(),0,4,5,8,Date.now,120000);
  let watchTotal=0;const favoriteTotals=new Map<string,number>();
- function resetHistory(){historyCursor=initial();historyPages=[];historyEnded=false;seen.clear();seen.add(JSON.stringify(historyCursor));}
+ function resetHistory(){historyCursor=initial();historyPages=[];historyWaiting=[];historyEnded=false;seen.clear();seen.add(JSON.stringify(historyCursor));}
  async function acquire(scope:Scope,signal:AbortSignal){
   if(!secret||closing||signal.aborted)throw new DomainError('cancelled');if(scope.accountId!==secret.id)throw new DomainError('invalid');if(poisoned)throw new DomainError('unknown');const ticket=++generation,old=current;
   try{await old?.dispose();}catch{poisoned=true;throw new DomainError('unknown');}
@@ -141,7 +142,7 @@ export function accountRuntime(account:PrivateAccount,kernel=takeAccountKernel()
    if(query.page>followPages.length&&!followEnded){
     const result:FollowUpdatesResult=await read(parseFollowUpdatesRequest({version:1,operation:'follow-updates-read',scope,account:secret!,offset:followOffset}),parseFollowUpdatesResult,signal,ticket);if(result.kind==='error')throw new DomainError(result.code);
     if(result.batch.next!==undefined){if(followSeen.has(result.batch.next))throw new DomainError('invalid');followSeen.add(result.batch.next);followOffset=result.batch.next;}else followEnded=true;
-    for(let i=0;i<result.batch.items.length&&followPages.length<25;i+=4)followPages.push(result.batch.items.slice(i,i+4));
+    const {rows,waiting}=wholeRows(followWaiting,result.batch.items,followEnded);followPages.push(...rows.slice(0,25-followPages.length));followWaiting=waiting;
    }
    if(ticket!==generation||signal.aborted||closing)throw new DomainError('cancelled');
    return {page:query.page,items:(followPages[query.page-1]??[]).map(c=>({...c})),noMore:followEnded&&query.page>=followPages.length};
@@ -187,7 +188,7 @@ export function accountRuntime(account:PrivateAccount,kernel=takeAccountKernel()
    if(query.page>historyPages.length&&!historyEnded){
     const result:HistoryResult=await read(parseHistoryRequest({version:1,operation:'history-read',scope,account:secret!,cursor:historyCursor}),parseHistoryResult,signal,ticket);if(result.kind==='error')throw new DomainError(result.code);
     if(result.batch.next){const key=JSON.stringify(result.batch.next);if(seen.has(key))throw new DomainError('invalid');seen.add(key);historyCursor=result.batch.next;}else historyEnded=true;
-    for(let i=0;i<result.batch.items.length&&historyPages.length<25;i+=4)historyPages.push(result.batch.items.slice(i,i+4));
+    const {rows,waiting}=wholeRows(historyWaiting,result.batch.items,historyEnded);historyPages.push(...rows.slice(0,25-historyPages.length));historyWaiting=waiting;
    }
    if(ticket!==generation||signal.aborted||closing)throw new DomainError('cancelled');
    return {page:query.page,items:(historyPages[query.page-1]??[]).map(c=>({...c})),noMore:historyEnded&&query.page>=historyPages.length};

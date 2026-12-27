@@ -75,9 +75,11 @@ export class OverlaySession {
     const d = this.preferences.danmaku, key = JSON.stringify([view.width, view.height, d]);
     if (this.layoutKey === key) return;
     const line = Math.ceil(d.fontSize * 1.4), rows = Math.min(64, Math.floor(view.height * d.area / line)), lanes: (Placed | undefined)[] = Array.from({ length: rows });
-    const layout: Placed[] = [];
+    // Too many at once are left out before they start: one held back would appear in the middle of the screen. A share of the limit at a time keeps the flow even over the eight seconds a line takes.
+    const layout: Placed[] = [], share = Math.max(Math.min(4, d.density), Math.floor(d.density / 4));
     for (const item of this.records) {
       if (d.filters.some(word => item.content.includes(word))) continue;
+      const earlier = layout[layout.length - share]; if (earlier && item.timeMs - earlier.item.timeMs < 8000 * share / d.density) continue;
       const width = Math.min(view.width * 2, Math.ceil(Array.from(item.content).reduce((sum, ch) => sum + (ch.codePointAt(0)! < 128 ? .65 : 1.2), 0) * d.fontSize));
       const speed = (view.width + width) / 8000;
       for (let n = 0; n < rows; n++) {

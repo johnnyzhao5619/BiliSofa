@@ -44,6 +44,8 @@ export interface HomeServices extends VideoCardServices {
     /** ADR-116: the signed-in account, whose 为你推荐 snapshot is kept apart from the public rows. */
     account?: string;
     local?:{play(target:{bvid:string;part:number},position:number):void;openLibrary():void};
+    /** ADR-121: plays the rows already on screen in random order, one after another. */
+    playRandom?(cards: readonly PopularCard[]): void;
     recommend?(page: number, signal: AbortSignal, refresh: boolean): Promise<{
         items: PopularCard[];
         noMore: boolean;
@@ -168,19 +170,28 @@ export function productHome(owner: ResourceOwner, shell: TvShell, services: Home
             }
         }
     }
-    function wireTools(): void { wireTools0(); if(shelves&&continuing&&!gridMode){const row=shelves.firstRowIds(),cards=[...continuing.node.querySelectorAll<HTMLButtonElement>('.tv-continuing-grid button,[data-focus-id=continuing-all]')];cards.forEach((b,j)=>{b.dataset.down=row[Math.min(j,row.length-1)]??b.dataset.focusId;});} }
-    function wireTools0(): void { if(continuing){const cards=[...continuing.node.querySelectorAll<HTMLButtonElement>('.tv-continuing-grid button')],all=continuing.node.querySelector<HTMLButtonElement>('[data-focus-id=continuing-all]');if(all){if(cards.at(-1))cards.at(-1)!.dataset.right='continuing-all';all.dataset.left=cards.at(-1)?.dataset.focusId??'nav-home';all.dataset.right=sourceButtons.find(b=>!b.disabled)?.dataset.focusId??'source-popular';all.dataset.up=cards.at(-1)?.dataset.focusId??'nav-home';all.dataset.down=all.dataset.right;}} sourceButtons.forEach((b, i) => { b.dataset.left = i ? sourceButtons[i - 1]!.dataset.focusId : 'nav-home'; b.dataset.right = sourceButtons[i + 1]?.dataset.focusId ?? b.dataset.focusId; b.dataset.up = continuing?.first()??b.dataset.focusId; b.dataset.down = grid.querySelector<HTMLElement>('[data-focus-id]')?.dataset.focusId ?? 'home-refresh'; }); if (!refresh.disabled && !refresh.hidden) { refresh.dataset.left = 'nav-home'; refresh.dataset.right = refresh.dataset.down = refresh.dataset.focusId; refresh.dataset.up = grid.querySelector<HTMLElement>('[data-focus-id]')?.dataset.focusId ?? (sourceButtons.find(s => s.getAttribute('aria-pressed') === 'true') ?? sourceButtons[0])?.dataset.focusId ?? 'nav-home'; } feed.wire(); }
+    function wireTools(): void {
+        const cards = [...continuing?.node.querySelectorAll<HTMLButtonElement>('.tv-continuing-grid button') ?? []], all = continuing?.node.querySelector<HTMLButtonElement>('[data-focus-id=continuing-all]');
+        if (all) { if (cards.length) cards.at(-1)!.dataset.right = 'continuing-all'; all.dataset.left = cards.at(-1)?.dataset.focusId ?? 'nav-home'; all.dataset.right = 'continuing-all'; }
+        const pressed = sourceButtons.find(s => s.getAttribute('aria-pressed') === 'true') ?? sourceButtons[0], first = grid.querySelector<HTMLElement>('[data-focus-id]')?.dataset.focusId;
+        sourceButtons.forEach((b, i) => { b.dataset.left = i ? sourceButtons[i - 1]!.dataset.focusId : 'nav-home'; b.dataset.right = sourceButtons[i + 1]?.dataset.focusId ?? b.dataset.focusId; b.dataset.up = b.dataset.focusId; b.dataset.down = first ?? 'home-refresh'; });
+        if (!refresh.disabled && !refresh.hidden) { refresh.dataset.left = 'nav-home'; refresh.dataset.right = refresh.dataset.down = refresh.dataset.focusId; refresh.dataset.up = first ?? pressed?.dataset.focusId ?? 'nav-home'; }
+        feed.wire();
+    }
     // Shelves landing (ADR-091): the existing continuous grid becomes the “查看更多” page.
     let gridMode = memory.mode === 'grid', returnTo = '';
     const openGrid = (source: HomeSource, from: string) => { if (owner.signal.aborted) return; returnTo = from; memory.source = { ...source, page: 1 }; memory.mode = 'grid'; gridMode = true; showMode(); const tab = sourceButtons.find(b => b.dataset.focusId === 'source-' + source.kind); tab?.focus(); void read(false, true).then(() => { if (gridMode && document.activeElement === tab) grid.querySelector<HTMLElement>('[data-focus-id]')?.focus(); }); };
     const shelves = homeShelves(owner, services, () => wireTools(), actions, openGrid, () => continuing?.first());
+    const random = productButton('home-random', '随机播放', () => { if (owner.signal.aborted) return; const cards = shelves.cards(); if (cards.length) services.playRandom?.(cards); else services.feedback.textContent = '视频还在加载，请稍后再试'; });
+    random.className = 'tv-home-random'; random.dataset.focusRow = ''; random.dataset.left = 'nav-home'; random.dataset.right = 'home-random';
     // ADR-116: with a snapshot on screen, the page opens on its first card instead of the rail.
     { const first = shelves.opening(); if (!node.dataset.initialFocusId && !gridMode && first) node.dataset.initialFocusId = first; }
     const shelfArea = document.createElement('div'); shelfArea.className = 'tv-shelf-area';
     shelfArea.append(...(continuing ? [continuing.node] : []), shelves.node);
-    function showMode(): void { shelfArea.hidden = gridMode; for (const part of [tools, status, grid, paging]) part.hidden = !gridMode; }
+    function showMode(): void { shelfArea.hidden = gridMode; random.hidden = gridMode; for (const part of [tools, status, grid, paging]) part.hidden = !gridMode; }
     frameBack.set(node, () => { if (!gridMode) return false; gridMode = false; memory.mode = 'shelves'; readAbort?.abort(); showMode(); (node.querySelector<HTMLElement>(`[data-focus-id="${returnTo}"]`) ?? node.querySelector<HTMLElement>(`[data-focus-id="${shelves.first() ?? ''}"]`))?.focus(); return true; });
-    node.append(title, shelfArea, tools, status, grid, paging);
+    const head = document.createElement('div'); head.className = 'tv-home-head'; head.append(title, random);
+    node.append(head, shelfArea, tools, status, grid, paging);
     showMode();
     // ADR-114: a card focused for 0.3 s lends its loaded cover to the page backdrop; anything else fades it out.
     const ambience=backdrop(node,owner.signal),lend=(event:FocusEvent)=>{const card=(event.target as HTMLElement).closest?.('.tv-card');ambience.show(card?.querySelector('img')?.getAttribute('src')??undefined,300);};

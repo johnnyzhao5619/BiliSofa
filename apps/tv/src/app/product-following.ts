@@ -74,9 +74,6 @@ export function productFollowing(owner: ResourceOwner, shell: TvShell, route: 'f
   heading.id = 'following-title';
   heading.textContent = route === 'following' ? '关注' : '番剧影视';
   node.setAttribute('aria-labelledby', heading.id);
-  const lead = document.createElement('p');
-  lead.className = 'tv-eyebrow';
-  lead.textContent = route === 'following' ? '关心的创作者，追着看的故事' : '找到下一部想看的故事';
   const toolbar = document.createElement('div');
   toolbar.className = 'tv-following-header';
   const button = (id: string, label: string, action: () => void) => productButton(id, label, () => { if (!owner.signal.aborted)
@@ -247,7 +244,7 @@ export function productFollowing(owner: ResourceOwner, shell: TvShell, route: 'f
       }
     }
   }
-  node.append(lead, toolbar, categories, filters, source, status, login, grid, paging);
+  node.append(toolbar, categories, filters, source, status, login, grid, paging);
   if (open())
     void read(page);
   else {

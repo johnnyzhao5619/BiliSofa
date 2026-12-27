@@ -2,10 +2,12 @@ import { videoCard } from './card-actions.ts';
 import { videoInteractions } from './video-interactions.ts';
 import type { VideoInteractionAccess } from '../../../../packages/contracts/src/video-interactions-dto.ts';
 import {productCast} from './product-cast.ts';
+import {productNas,type NasMemory} from './product-nas.ts';
 import {productFollowing,type FollowingMemory} from './product-following.ts';
 import {productSearch,type SearchMemory} from './product-search.ts';
 import {productLibrary,type LibraryMemory} from './product-library.ts';
 import {queuePlayback} from './queue-playback.ts';
+import { shuffled } from '../../../../packages/media/src/shuffle.ts';
 import type { PageRoute } from '../../../../packages/contracts/src/navigation.ts';
 import type { ProfileStore } from '../../../../packages/contracts/src/local-profile.ts';
 import type { QueueStore } from '../../../../packages/contracts/src/local-queue.ts';
@@ -41,6 +43,8 @@ export interface ProductMemory {
     discovery?:SearchMemory;
     following?:FollowingMemory;
     catalog?:FollowingMemory;
+    /** Device-wide: a NAS belongs to the home, not to one account. */
+    nas?:NasMemory;
 }
 interface Services {
     profile: ProfileStore;
@@ -95,6 +99,8 @@ export function productPage(owner: ResourceOwner, shell: TvShell, route: PageRou
         actions.append(primary, productButton('resume-start', '从头播放', () => go(0))); panel.append(heading, note, actions); return panel;
     }, 'resume-continue'); }, 0);
     const services: HomeServices = { profile, queue, feedback, play, playPart: playTarget, ...(parts ? { parts } : {}), ...(vod ? { prefetch: (query: { bvid: string; part: number }) => new VodPrefetch(query, () => vod.open()) } : {}), local:{play:playTarget,openLibrary:()=>{memory.library.tab='local';void shell.navigateTop({page:'library'});}}, ...(state?.kind === 'active' ? { name: state.account.name, account: state.account.id, recommend: productRecommendations(owner, workspace) } : {}) };
+    services.playRandom = cards => { if (owner.signal.aborted) return; if (!vod) { feedback.textContent = typeof unavailable === 'string' ? unavailable : '当前平台缺少可用播放器'; return; }
+        queuePlayback(shell, shuffled(cards).slice(0, 64).map(card => ({ bvid: card.bvid, title: card.title })), 0, true, profile, diagnostics, feedback, vod, '随机播放'); };
     // ADR-103: UP pages from the detail page and search; the UP page's own details have no UP action.
     services.openUp = up => { if (!owner.signal.aborted) openUpPage(shell, services, up); };
     // ADR-113: 稍后再看 from a card menu: the account's interaction panel reads the real state, then writes once.
@@ -118,6 +124,7 @@ export function productPage(owner: ResourceOwner, shell: TvShell, route: PageRou
         return; if(!vod){feedback.textContent=typeof unavailable==='string'?unavailable:'当前平台缺少可用播放器';return;} shell.openModal('product-season', child => productSeason(child, shell, profile, diagnostics, feedback, vod.caps, () => vod.openPgc(card.seasonId), source => createGuestProbePlayer(source.url), state?.kind === 'active' ? pgcFollows(child, workspace) : undefined), 'season-play'); return; };
     if(route.page==='following'||route.page==='catalog'){const page=route.page;return productFollowing(owner,shell,page,memory[page]??={tab:page==='following'?'updates':'hot',pages:{},anchors:{}},{workspace,openSeason,play:target=>{const saved=profile.readPart(target.bvid,target.part);playTarget(target,saved.kind==='ok'&&saved.value?saved.value.timeMs:0);},openSearch:type=>{memory.discovery??={type,pages:{}};memory.discovery.type=type;void shell.navigateTop({page:'search'});},...({openVideo:(card:PopularCard,part:number)=>openVideoDetail(owner,shell,services,card,{part}),videoCard:(card:PopularCard,part:number)=>cardActions(card,part)}),...({openCatalog:(tab:'bangumi'|'drama')=>{const catalog=memory.catalog??={tab,pages:{},anchors:{}};catalog.tab=tab;void shell.navigateTop({page:'catalog'});}})});}
     if(route.page==='search')return productSearch(owner,shell,memory.discovery??=( {type:'all',pages:{}}),{history,profile,queue,feedback,play,openSeason,...({openVideo:(card:PopularCard)=>openVideoDetail(owner,shell,services,card),videoCard:(card:PopularCard)=>cardActions(card),openUp:(up:{mid:string;name:string;fans:number;videos:number})=>{if(!owner.signal.aborted)openUpPage(shell,services,up);}})});
+    if (route.page === 'nas') {const local=profile.read();return productNas(owner,shell,memory.nas??={path:[]},{feedback,diagnostics,jumpSeconds:local.kind==='ok'?local.value.preferences.jumpSeconds:10,playable:!!vod});}
     // Every other destination returned above; 投屏 is the last one here.
     if (route.page === 'cast') {const local=profile.read();return productCast(owner,shell,feedback,local.kind==='ok'?local.value.preferences.jumpSeconds:10,diagnostics);}
     return section;

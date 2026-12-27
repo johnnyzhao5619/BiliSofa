@@ -1,6 +1,7 @@
 import { DomainError, type MediaSource, type PlayerBackend, type PlayerState, type ErrorCode } from '../../contracts/src/index.ts';
 import { PlayerCoordinator } from './player.ts';
 import { parseMediaFailure, type MediaFailure, type MediaFailurePhase } from '../../contracts/src/media-failure.ts';
+import type { VodRate } from '../../contracts/src/vod-catalog.ts';
 import { MAX_MEDIA_MS } from '../../contracts/src/media-limits.ts';
 export interface OwnedPlayerBackend extends PlayerBackend { closureConfirmed(): boolean; durationMs?(): number; bufferingActive?(): boolean; failureReason?(): ErrorCode | undefined; }
 /** Terminal completion and close both require the transport's actual native ACK. */
@@ -11,7 +12,7 @@ export interface MediaTransport {
   recovery?(): 'source-range-retry' | undefined;
 }
 export interface MediaClosure { closed: boolean; decoderClosed: boolean; transportClosed: boolean; }
-export interface MediaSnapshot { state: PlayerState | 'loading' | 'closing' | 'closed'; timeMs: number; durationMs: number; seeking: boolean; buffering?: boolean; acceptedRate?: 1 | 2; /** Where this item continues after a failure; kept when the player clock resets. */ resumeMs?: number; failure?: MediaFailure; recovery?: 'source-range-retry'; }
+export interface MediaSnapshot { state: PlayerState | 'loading' | 'closing' | 'closed'; timeMs: number; durationMs: number; seeking: boolean; buffering?: boolean; acceptedRate?: VodRate; /** Where this item continues after a failure; kept when the player clock resets. */ resumeMs?: number; failure?: MediaFailure; recovery?: 'source-range-retry'; }
 export interface MediaObservation { reason: 'tick' | 'close' | 'ended' | 'error'; timeMs: number; durationMs: number; }
 export type MediaOutcome = 'ended' | 'failed';
 /** One-use media owner. A new source must wait for both closure acknowledgements.
@@ -28,6 +29,7 @@ export class MediaSession {
   private position = 0;
   private initialMs = 0;
   private initiallyPaused = false;
+  private initialRate: VodRate = 1;
   private timer: ReturnType<typeof setInterval> | undefined;
   private finishing = false;
   private failure: MediaFailure | undefined;
@@ -47,10 +49,10 @@ export class MediaSession {
     let buffering = false; try { buffering = this.backend?.bufferingActive?.() === true; } catch { buffering = true; }
     return { state: this.closed ? 'closed' : this.closing ? 'closing' : this.player?.state ?? 'loading', timeMs: this.player?.timeMs ?? 0, durationMs: this.duration, seeking: this.player?.seeking ?? false, ...(buffering ? { buffering: true } : {}), ...(this.player?.acceptedRate !== undefined ? { acceptedRate: this.player.acceptedRate } : {}),...(this.failure?{failure:{...this.failure}}:{}),...(recovery?{recovery}:{}) };
   }
-  start(initialMs = 0, paused = false): void {
+  start(initialMs = 0, paused = false, rate: VodRate = 1): void {
     if (!Number.isSafeInteger(initialMs) || initialMs < 0 || initialMs > MAX_MEDIA_MS || typeof paused !== 'boolean') throw new DomainError('invalid');
     if (this.started || this.closing) throw new DomainError('invalid');
-    this.started = true; this.initialMs = initialMs; this.initiallyPaused = paused;
+    this.started = true; this.initialMs = initialMs; this.initiallyPaused = paused; this.initialRate = rate;
     // Invocation is deferred so an owner can register cleanup before transport entry.
     void Promise.resolve().then(() => {
       if (this.closing) return;
@@ -69,7 +71,7 @@ export class MediaSession {
       this.backend = backend;
       // Never open over another session's still-live global decoder.
       if (!backend.closureConfirmed()) throw new DomainError('unknown');
-      const player = new PlayerCoordinator(backend, reason => {if(reason==='error')this.capture(this.phase,new DomainError('network'));this.note(reason);}); this.player = player;
+      const player = new PlayerCoordinator(backend, reason => {if(reason==='error')this.capture(this.phase,new DomainError('network'));this.note(reason);}, this.initialRate); this.player = player;
       // ADR-110: a resume first tries to prepare at its position; a refusal falls back to preparing at 0 and seeking.
       let startedAt = false;
       if (this.initialMs && backend.startsAt === true) {
@@ -109,7 +111,7 @@ export class MediaSession {
     catch (error) { if (!this.closing) {this.capture('seek',error);void this.finish('failed');} throw error; }
     finally {if(!this.closing)this.phase='playback';}
   }
-  setRate(rate: 1 | 2): 'accepted' | 'unsupported' | 'busy' | 'failed' {
+  setRate(rate: VodRate): 'accepted' | 'unsupported' | 'busy' | 'failed' {
     if (this.closing || !this.player) return 'busy';
     try { return this.player.setRate(rate); }
     catch (error) {

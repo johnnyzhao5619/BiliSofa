@@ -26,3 +26,8 @@ export function clockSeconds(value: unknown, max = MAX_MEDIA_SECONDS): number {
 export function line(value: unknown, max: number): string {
   return typeof value === 'string' ? value.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max) : '';
 }
+/** R16: the lists count one page as one row of four cards, so a batch's odd cards wait for the next batch. The end, or a batch too small for a row, gives them as they are. */
+export function wholeRows<T>(waiting:readonly T[],items:readonly T[],end:boolean):{rows:T[][];waiting:T[]}{
+ const all=[...waiting,...items],rows:T[][]=[];for(let i=0;i<all.length;i+=4)rows.push(all.slice(i,i+4));
+ const odd=!end&&rows.length>1&&rows.at(-1)!.length<4?rows.pop()!:[];return {rows,waiting:odd};
+}

@@ -61,7 +61,8 @@ export function productLibrary(owner: ResourceOwner, shell: TvShell, services: L
   heading.id=folder?'library-folder-title':'library-page-title';panel.setAttribute('aria-labelledby',heading.id);
   const note = document.createElement('p');
   note.className = 'tv-eyebrow';
-  note.textContent = folder ? '账号收藏' : '本机记录与账号片库';
+  note.textContent = '账号收藏';
+  note.hidden = !folder;
   const filters = document.createElement('div');
   filters.className = 'tv-filters tv-library-tabs';
   const status = document.createElement('p');

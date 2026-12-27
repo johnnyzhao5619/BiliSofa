@@ -22,6 +22,7 @@ for (const path of files) {
       throw new Error(`Unapproved runtime dependency: ${path}`);
     }
     const target = relative(process.cwd(), resolve(dirname(path), specifier));
+    if (target.startsWith('node_modules/') && path !== 'apps/tv/src/platform/nas-sound-worker.ts') throw new Error(`Unapproved runtime dependency: ${path}`);
     if (path.startsWith('packages/') && target.startsWith('apps/')) throw new Error(`UI reverse dependency: ${path}`);
     if (path.startsWith('packages/contracts/') && !target.startsWith('packages/contracts/')) throw new Error(`Contract dependency: ${path}`);
     local.push(target);

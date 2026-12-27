@@ -3,10 +3,12 @@ type Page={buttons:HTMLButtonElement[];release:()=>void;noMore:boolean;expiresAt
 const owners=new WeakMap<HTMLElement,ContinuousGrid>();
 /** A bounded DOM window over the source's existing pages. No synthetic key events,
  * no second input owner. A bounded, view-owned LRU reuses detached pages on Up. */
+/** Rows kept beside the focused one. The screen shows parts of two rows above it and one below, so a row only comes or goes out of sight. */
+const BESIDE=3;
 export class ContinuousGrid{
   private pages=new Map<number,Page>();
   private cache=new Map<number,Page>();
-  private readonly cacheLimit=8;private readonly cacheMs=300000;
+  private readonly cacheLimit=12;private readonly cacheMs=300000;
   private extent=1;private rowStride=0;private keyValue='';private end=1;private first=1;private max=1;private noMore=true;
   private requesting=false;private failed=false;private lastFocus='';private focusVersion=0;private pending:{id:string;page:number;column:number;back:boolean}|undefined;
   constructor(private owner:ResourceOwner,private grid:HTMLElement,private options:{load(page:number):Promise<void>;restored?(page:number):void;top():string;left():string;bottom():string}){
@@ -27,8 +29,8 @@ export class ContinuousGrid{
     // Keep a contiguous window. A late prefetch is cached rather than evicting
     // a middle row when the user has already moved back towards the start.
     const pivot=canMove?pending.page:Number(protectedButton?.dataset.streamPage)||page;
-    while(this.pages.size>3){const keys=[...this.pages.keys()].sort((a,b)=>a-b),head=keys[0]!,tail=keys.at(-1)!;const remove=Math.abs(head-pivot)>Math.abs(tail-pivot)?head:Math.abs(head-pivot)<Math.abs(tail-pivot)?tail:page===head?tail:head;this.pages.delete(remove);}
-    // Keep only eight cached batches (32 cards/art owners), with three in DOM.
+    while(this.pages.size>BESIDE*2+1){const keys=[...this.pages.keys()].sort((a,b)=>a-b),head=keys[0]!,tail=keys.at(-1)!;const remove=Math.abs(head-pivot)>Math.abs(tail-pivot)?head:Math.abs(head-pivot)<Math.abs(tail-pivot)?tail:page===head?tail:head;this.pages.delete(remove);}
+    // Keep only twelve cached batches (48 cards/art owners), with at most seven in DOM.
     // Visible batches are pinned; stale/distant batches release every blob once.
     for(const [number,value]of this.cache){if(this.cache.size<=this.cacheLimit)break;if(this.pages.has(number))continue;value.release();this.cache.delete(number);}
     this.grid.dataset.cachedPages=String(this.cache.size);
@@ -40,7 +42,7 @@ export class ContinuousGrid{
     this.position();this.grid.dataset.windowPages=[...this.pages.keys()].sort((a,b)=>a-b).join(',');this.grid.setAttribute('aria-busy','false');this.wire();
     if(canMove&&pending.page===page){const available=buttons.filter(b=>!b.disabled);(available[pending.back?Math.max(0,available.length-4)+pending.column:pending.column]??available.at(-1))?.focus();}
     else if(activeId){const target=wanted.find(b=>b.dataset.focusId===activeId);if(target&&document.activeElement!==target)target.focus({preventScroll:true});if(target&&oldTop!==undefined){const scroll=this.grid.closest<HTMLElement>('#pages,.tv-library-folder');if(scroll)scroll.scrollTop+=target.getBoundingClientRect().top-oldTop;}}
-    this.pending=undefined;
+    if(!canMove||pending.page===page)this.pending=undefined;
   }
   private position():void{
     if(!this.pages.size)return;const first=[...this.grid.querySelectorAll<HTMLButtonElement>(':scope>button')][0];
@@ -50,14 +52,23 @@ export class ContinuousGrid{
   failure():void{this.failed=true;this.pending=undefined;this.grid.setAttribute('aria-busy','false');}
   wire():void{
     const buttons=[...this.grid.querySelectorAll<HTMLButtonElement>(':scope>button')].filter(b=>!b.disabled);
-    buttons.forEach((b,i)=>{b.dataset.left=i%4?buttons[i-1]!.dataset.focusId:this.options.left();b.dataset.right=i%4<3?buttons[i+1]?.dataset.focusId??b.dataset.focusId:b.dataset.focusId;b.dataset.up=buttons[i-4]?.dataset.focusId??this.options.top();b.dataset.down=buttons[i+4]?.dataset.focusId??(this.canNext()?b.dataset.focusId:this.options.bottom());});
+    buttons.forEach((b,i)=>{b.dataset.left=i%4?buttons[i-1]!.dataset.focusId:this.options.left();b.dataset.right=i%4<3?buttons[i+1]?.dataset.focusId??b.dataset.focusId:b.dataset.focusId;b.dataset.up=buttons[i-4]?.dataset.focusId??this.options.top();b.dataset.down=(buttons[i+4]??(i-i%4+4<buttons.length?buttons.at(-1):undefined))?.dataset.focusId??(this.canNext()?b.dataset.focusId:this.options.bottom());});
   }
   private canNext():boolean{return !this.noMore&&this.end<this.max;}
-  private async request(page:number):Promise<void>{if(this.requesting||this.owner.signal.aborted)return;this.requesting=true;const focusedAt=this.focusVersion;try{const hit=this.cache.get(page);if(hit&&hit.expiresAt>performance.now()){this.options.restored?.(page);this.commit(this.keyValue,page,hit.buttons,hit.noMore,this.max,this.first,hit.release);}else{this.grid.setAttribute('aria-busy','true');if(hit&&!this.pages.has(page)){hit.release();this.cache.delete(page);}await this.options.load(page);}}finally{this.requesting=false;if(!this.owner.signal.aborted){this.grid.setAttribute('aria-busy','false');if(this.focusVersion!==focusedAt)this.prefetch();}}}
+  private async request(page:number):Promise<void>{
+    if(this.requesting||this.owner.signal.aborted)return;this.requesting=true;const focusedAt=this.focusVersion;
+    try{const hit=this.cache.get(page);if(hit&&hit.expiresAt>performance.now()){this.options.restored?.(page);this.commit(this.keyValue,page,hit.buttons,hit.noMore,this.max,this.first,hit.release);}else{this.grid.setAttribute('aria-busy','true');if(hit&&!this.pages.has(page)){hit.release();this.cache.delete(page);}await this.options.load(page);}}
+    finally{this.requesting=false;if(!this.owner.signal.aborted){this.grid.setAttribute('aria-busy','false');
+      // A press that waited for another row than this one still gets it; a read that brought nothing never repeats by itself.
+      const waiting=this.pending;if(waiting&&waiting.page!==page&&!this.failed)void this.request(waiting.page);else if(this.pages.has(page)||this.focusVersion!==focusedAt)this.prefetch();}}
+  }
+  /** Has the rows around the focus ready before they come into sight: two below, and above only what is still cached. */
   private prefetch():void{
-    if(this.failed||this.requesting||!this.canNext())return;
-    const buttons=[...this.grid.querySelectorAll<HTMLButtonElement>(':scope>button')],active=document.activeElement as HTMLButtonElement;
-    if(buttons.indexOf(active)>=Math.max(0,buttons.length-4))queueMicrotask(()=>{if(!this.owner.signal.aborted&&!this.failed&&document.activeElement===active&&!document.querySelector('#overlays>section'))void this.request(this.end+1);});
+    if(this.failed||this.requesting)return;
+    const active=document.activeElement as HTMLElement,at=this.grid.contains(active)?Number(active.dataset.streamPage):0;if(!at)return;
+    const above=Math.min(...this.pages.keys())-1,hit=this.cache.get(above);
+    const page=this.canNext()&&this.end<at+2?this.end+1:above>=Math.max(this.first,at-2)&&hit&&hit.expiresAt>performance.now()?above:undefined;
+    if(page!==undefined)queueMicrotask(()=>{if(!this.owner.signal.aborted&&!this.failed&&document.activeElement===active&&!document.querySelector('#overlays>section'))void this.request(page);});
   }
   key(event:KeyboardEvent):boolean{
     const buttons=[...this.grid.querySelectorAll<HTMLButtonElement>(':scope>button')].filter(b=>!b.disabled),active=document.activeElement as HTMLButtonElement,i=buttons.indexOf(active);if(i<0)return false;
