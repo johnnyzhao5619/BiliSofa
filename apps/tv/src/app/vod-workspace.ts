@@ -2,6 +2,8 @@ import { openRatePicker } from './rate-picker.ts';
 import {PlayerInteractions,actionValue} from './player-interactions.ts';
 import {PlayerPresentation,ICONS,openPlayerSettings,setLabel,setIcon} from './player-presentation.ts';
 import {setAttr,setDisabled,setHidden,setText} from '../ui/dom-write.ts';
+import { tell } from '../ui/kids-art.ts';
+import { nowWatching } from './watching.ts';
 import {rememberResume,forgetResume} from './resume-memory.ts';
 import {SeekGesture} from '../../../../packages/media/src/seek-acceleration.ts';
 import {Countdown,nextUpIndex} from '../../../../packages/media/src/next-up.ts';
@@ -35,11 +37,15 @@ function button(id: string, label: string, action: () => void): HTMLButtonElemen
 const failure = playbackFailureText;
 /** A hidden-layer or media-key seek gesture commits once after the remote is idle (ADR-088). */
 const AUTO_SEEK_MS = 1200;
+/** Kids mode (ADR-129): what comes after the last part, and a check of the time left before anything new starts. `once`: only this part, the next one is drawn by lot. */
+export interface KidsPlayback { once?: true; next(): void; goOn(run: () => void): void }
+/** What children can press: nothing that needs words, shows other people's or writes to the account. */
+const KIDS_KEYS = ['vod-previous', 'vod-toggle', 'vod-next', 'vod-replay', 'player-timeline'];
 /** Whole VOD workspace: one focus owner, public catalogs, actual media ticks,
  * immutable part/list sequence, and the page's fixed local identity partition. */
 export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTMLElement, query: { bvid: string; part: number },
   profile: ProfileStore, diagnostics: AppDiagnostics, caps: VodCapabilities, open: () => Promise<VodAccess>,
-  backend: (source: MediaSource) => OwnedPlayerBackend | undefined, queue?: QueueStore, episodeMode = false, initialPosition?:number, queueNavigation?:{label:string;continuous:boolean;next?:(continuous:boolean)=>void}): HTMLElement {
+  backend: (source: MediaSource) => OwnedPlayerBackend | undefined, queue?: QueueStore, episodeMode = false, initialPosition?:number, queueNavigation?:{label:string;continuous:boolean;next?:(continuous:boolean)=>void}, kids?: KidsPlayback): HTMLElement {
   if(initialPosition!==undefined&&(!Number.isSafeInteger(initialPosition)||initialPosition<0||initialPosition>MAX_MEDIA_MS))throw new DomainError('invalid');
   const panel = document.createElement('section'); panel.className = 'media-panel vod-panel';
   const title = document.createElement('h2'), timeline = document.createElement('p'), status = document.createElement('p'), controls = document.createElement('div'), resume = document.createElement('div');
@@ -55,7 +61,7 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
   owner.signal.addEventListener('abort', abortPlayer, { once: true });
   owner.add('vod-player', async () => { owner.signal.removeEventListener('abort', abortPlayer); if (player && !(await player.close()).closed) throw new DomainError('unknown'); });
   document.body.classList.add('playing-media'); owner.add('vod-style', () => { document.body.classList.remove('playing-media'); });
-  const overlays = new VodOverlays(owner, shell, panel, () => ({ ...(access ? { access } : {}), ...(catalog ? { catalog } : {}), ...(player?.snapshot().media ? { media: player.snapshot().media! } : {}) }));
+  const overlays = new VodOverlays(owner, shell, panel, () => ({ ...(access ? { access } : {}), ...(catalog ? { catalog } : {}), ...(player?.snapshot().media ? { media: player.snapshot().media! } : {}) }), !!kids);
   const back = button('vod-back', '返回原卡', () => { void shell.closeOwnedModal(owner); });
   back.hidden=true;
   const toggle = button('vod-toggle', '暂停 / 继续', () => { advice = note = ''; player?.toggle(); });
@@ -103,7 +109,7 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
   previous.hidden = !!queueNavigation;
   const danmaku = button('vod-overlay-dm', '弹幕', () => { overlays?.toggleDanmaku(); update(); });
   danmaku.hidden = !overlays;
-  const next = button('vod-next', '下一P', () => { if(queueNavigation){queueNavigation.next?.(continuous);return;}const s = player?.snapshot(); if (s) { const i = s.index + 1 < s.length ? s.index + 1 : 0; void withResume(playlist[i]!, position => select(i, position)); } });
+  const next = button('vod-next', '下一P', () => { if(kids){const s=player?.snapshot();if(s)kids.goOn(()=>{if(!kids.once&&s.index+1<s.length)void select(s.index+1);else kids.next();});return;}if(queueNavigation){queueNavigation.next?.(continuous);return;}const s = player?.snapshot(); if (s) { const i = s.index + 1 < s.length ? s.index + 1 : 0; void withResume(playlist[i]!, position => select(i, position)); } });
   // The workspace chains the next item itself after a countdown (ADR-090), so the player never sequences.
   const continuousButton = button('vod-continuous', '连播：关闭', () => { continuous = !continuous; if (!queueNavigation && profile.rememberContinuous?.(continuous) !== 'saved') feedback.textContent = '连播设置本次已生效，可能未保存；下次播放时请再确认'; if (!continuous) clearNextUp(); player?.mode(false, repeat); update(); });
   const repeatButton = button('vod-repeat', '循环：关闭', () => { repeat = repeat === 'off' ? 'one' : repeat === 'one' ? queueNavigation?'off':'all' : 'off'; player?.mode(false, repeat); update(); });
@@ -124,10 +130,12 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
   toggle.dataset.ariaFixed = '1'; toggle.setAttribute('aria-label', '暂停 / 继续'); overlaySettings.textContent = '字幕'; overlaySettings.dataset.ariaFixed = '1'; overlaySettings.setAttribute('aria-label', '字幕设置'); interactions.textContent = '收藏夹';
   controls.append(back, replay, previous, toggle, next, parts, danmaku, overlaySettings, comments, like, follow, watch, earlier, later, commit, cancel, tracks, danmakuSettings, rate, continuousButton, repeatButton, collection, interactions, enqueue, hide);
   content.append(title, timeline, status, resume, controls); panel.append(content, wake);
+  const mood = document.createElement('p'); let felt: 'busy' | 'sorry' | '' = ''; if (kids) panel.append(mood);
   const primaryIds = ['vod-back','vod-replay','vod-toggle','vod-previous','vod-next','vod-parts','vod-overlay-dm','vod-overlays','vod-comments','vod-action-like','vod-action-follow','vod-action-watch-later','vod-earlier','vod-later','vod-seek-confirm','vod-seek-cancel'];
   // ADR-113: Down on the main row opens 画质 · 倍速 · 弹幕 · 字幕 · 连播; ⚙ keeps every setting.
   const polish = { openSettings: (buttons: HTMLButtonElement[]) => openPlayerSettings(shell, buttons), quick: [{ id: 'vod-tracks', label: '画质', picker: true, icon: ICONS.quality }, { id: 'vod-rate', picker: true, icon: ICONS.rate }, { id: 'vod-overlay-dm', icon: ICONS.danmaku }, { id: 'vod-overlays', label: '字幕', picker: true, icon: ICONS.subtitles }, { id: 'vod-continuous', icon: ICONS.repeat }], icons: { 'vod-toggle': ICONS.pause, 'vod-previous': ICONS.previous, 'vod-next': ICONS.next, 'vod-parts': ICONS.parts, 'vod-overlay-dm': ICONS.danmaku, 'vod-overlays': ICONS.subtitles, 'vod-comments': ICONS.comments, 'vod-action-like': ICONS.like, 'vod-action-follow': ICONS.follow, 'vod-action-watch-later': ICONS.later }, iconOnly: ['vod-previous', 'vod-toggle', 'vod-next', 'vod-action-like', 'vod-action-follow', 'vod-action-watch-later'] };
-  presentation=new PlayerPresentation(owner,panel,title,timeline,status,controls,primaryIds,{preview:delta=>{if(!earlier.disabled){preview.move(delta);if(autoSeek)arm();update();}},confirm:()=>{if(!commit.disabled)commit.click();},target:()=>preview.targetMs,stepMs:step},resume,polish);
+  presentation=new PlayerPresentation(owner,panel,title,timeline,status,controls,primaryIds,{preview:delta=>{if(!earlier.disabled){preview.move(delta);if(autoSeek)arm();update();}},confirm:()=>{if(!commit.disabled)commit.click();},target:()=>preview.targetMs,stepMs:step},resume,kids?{...polish,quick:[]}:polish);
+  const kidsKeys = () => { if (kids) for (const b of controls.querySelectorAll<HTMLElement>('button')) if (!KIDS_KEYS.includes(b.dataset.focusId!)) setHidden(b, true); };
   shell.modalInput(owner, { back() { if (nextUp?.active) { cancelNextUp(); return true; } if (preview.targetMs !== undefined) { disarm(); preview.cancel(); update(); return true; } if(presentation?.back())return true;return controlLayer?.back() ?? false; }, key(event) { return controlLayer?.key(event)||presentation?.key(event)||false; },
     media(command) {
       // Stop leaves like Back-to-exit (ADR-088 D2); other keys act on the playing item even under a panel.
@@ -149,14 +157,14 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
     setDisabled(earlier, !available || !media?.durationMs); setDisabled(later, !available || !media?.durationMs);
     setText(interactions,'收藏夹');setAttr(interactions,'title',access?.interactions?'读取当前账号实际状态，选择后预览确认':'请先在管理账号中使用已保存账号');
     if(actionCatalog!==(catalog?.catalog.id??'')){actionCatalog=catalog?.catalog.id??'';quickValues={};instant?.bind(actionCatalog);}
-    if(instant&&available&&access?.interactions)instant.preload();
+    if(instant&&available&&access?.interactions&&!kids)instant.preload();
     setDisabled(interactions, !available || !access?.interactions || !!instant?.busy);
     for(const b of [like,follow,watch])setHidden(b,preview.targetMs!==undefined||!access?.interactions);
     setHidden(rate,preview.targetMs!==undefined);
     for(const [b,kind,label,on]of [[like,'like','点赞','已点赞'],[follow,'follow','关注UP','已关注UP'],[watch,'watch-later','稍后再看','已加入稍后再看']]as const){setDisabled(b,!available||!access?.interactions||!!instant?.busy&&!instant.snapshot);const value=instant?actionValue(instant.snapshot,kind):quickValues[kind];setAttr(b,'aria-busy',String(instant?.busy??false));setAttr(b,'aria-disabled',String(b.disabled||instant?.busy||false));setLabel(b,value===true?on:label);setAttr(b,'aria-pressed',typeof value==='boolean'?String(value):undefined);}
     setDisabled(collection, !available || !catalog?.detail.collection?.entries.length);
     setDisabled(parts, !available || (catalog?.detail.parts.length ?? 0) < 2);
-    setDisabled(next, !available || (queueNavigation?!queueNavigation.next:!s || s.index + 1 >= s.length && repeat !== 'all'));
+    setDisabled(next, !available || !kids && (queueNavigation?!queueNavigation.next:!s || s.index + 1 >= s.length && repeat !== 'all'));
     setDisabled(rate, !available || media?.state !== 'playing' || !caps.rates.includes(2));
     for (const b of [commit, cancel]) setDisabled(b, !available || preview.targetMs === undefined);
     for (const b of [continuousButton, repeatButton]) setDisabled(b, !started || busy || s?.restartRequired === true);
@@ -174,7 +182,9 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
     else if (!started) say('是否继续本分P上次在电视观看的位置？');
     else say(media?.seeking ? '正在跳转' : join(note, advice) || (media?.state === 'paused' ? '已暂停' : media?.state === 'playing' ? ('') : '正在准备'));
     if (controls.contains(document.activeElement) && (document.activeElement as HTMLButtonElement).disabled && !(instant?.busy&&[like,follow,watch].includes(document.activeElement as HTMLButtonElement))) ((toggle.disabled?wake:toggle)).focus();
-    for (const b of [commit, cancel]) setHidden(b, preview.targetMs===undefined);presentation?.update(media?.timeMs??0,media?.durationMs??0,!!available,episodeMode?'番剧影视':catalog?.detail.owner??'');
+    for (const b of [commit, cancel]) setHidden(b, preview.targetMs===undefined);
+    if (kids) { const feels = terminal && terminal !== '播放结束' ? 'sorry' : busy || s?.moving || media?.state === 'loading' || preparing || media?.buffering ? 'busy' : ''; if (feels !== felt) tell(mood, felt = feels); kidsKeys(); }
+    presentation?.update(media?.timeMs??0,media?.durationMs??0,!!available,episodeMode?'番剧影视':catalog?.detail.owner??'');
     if(defaultFocusPending&&available&&!panel.inert){defaultFocusPending=false;const active=document.activeElement as HTMLElement|null;if(active===document.body||active===wake||active?.dataset.focusId==='player-timeline'||active===toggle)toggle.focus();}
     setDisabled(hide, !available);
     {
@@ -201,7 +211,7 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
   owner.add('vod-start-over', () => clearTimeout(startOverTimer));
   function clearStartOver(): void { clearTimeout(startOverTimer); startOverTimer = undefined; startOver = undefined; pendingStartOver = 0; if (resume.querySelector('[data-focus-id=vod-start-over]')) resume.replaceChildren(); }
   /** After continuing from saved progress: once the first frame shows, 从头播放 is one seek to 0 (never a fresh read). */
-  function offerStartOver(fromMs: number): void { clearStartOver(); if (!owner.signal.aborted && fromMs > 0) pendingStartOver = fromMs; }
+  function offerStartOver(fromMs: number): void { clearStartOver(); if (!kids && !owner.signal.aborted && fromMs > 0) pendingStartOver = fromMs; }
   function showStartOver(): void {
     const fromMs = pendingStartOver; pendingStartOver = 0;
     const info = document.createElement('span'); info.textContent = `已从 ${clockTime(fromMs / 1000)} 继续`;
@@ -234,7 +244,7 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
     }, (outcome, closure, fault) => {
       diagnostics.add('media', closure.closed ? outcome === 'ended' ? 'ended' : 'failed' : 'close_unknown'); if (fault) diagnostics.mediaFailure(fault);
       if (!owner.signal.aborted && ticket === epoch) { if(outcome==='ended'&&closure.closed&&queueNavigation&&continuous&&queueNavigation.next){queueNavigation.next(continuous);return;}
-        if(outcome==='ended'&&closure.closed&&!queueNavigation){const ended=player?.snapshot(),at=ended?nextUpIndex(ended.index,ended.length,continuous,repeat):undefined;terminal='播放结束';update();if(at!==undefined)startNextUp(at);return;}terminal = !closure.closed ? failure(new DomainError('unknown')) : outcome === 'ended' ? '播放结束' : failure(new DomainError(fault?.reason ?? 'network')); if (outcome !== 'ended' && reconnect(closure.closed, fault?.reason)) return; update(); }
+        if(outcome==='ended'&&closure.closed&&!queueNavigation){const ended=player?.snapshot(),at=ended&&!kids?.once?nextUpIndex(ended.index,ended.length,continuous,repeat):undefined;terminal='播放结束';update();if(kids){kids.goOn(()=>{if(at!==undefined)void select(at);else kids.next();});return;}if(at!==undefined)startNextUp(at);return;}terminal = !closure.closed ? failure(new DomainError('unknown')) : outcome === 'ended' ? '播放结束' : failure(new DomainError(fault?.reason ?? 'network')); if (outcome !== 'ended' && reconnect(closure.closed, fault?.reason)) return; update(); }
     });
     player.mode(false, repeat); player.start(position); diagnostics.add('media', 'started'); busy = false;defaultFocusPending=true;update();
   }
@@ -323,9 +333,10 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
     nextUp = new Countdown(5, left => { info.textContent = `即将播放：${name} · ${left} 秒`; }, () => { nextUp = undefined; resume.replaceChildren(); void select(at); });
     resume.replaceChildren(info, now, stop); nextUp.start(); update(); if (!panel.inert) now.focus();
   }
+  owner.add('vod-watching', nowWatching({ playing: () => player?.snapshot().media?.state === 'playing', left: () => { const media = player?.snapshot().media; return terminal || !media ? 0 : Math.max(0, media.durationMs - media.timeMs); } }));
   const timer = setInterval(update, 200); owner.add('vod-timer', () => clearInterval(timer));
   // Registered last so it runs before the player closes: Home (document hidden) keeps the real position for G4; a normal exit forgets it.
-  if (!episodeMode && !queueNavigation) owner.add('vod-resume-memory', () => {
+  if (!episodeMode && !queueNavigation && !kids) owner.add('vod-resume-memory', () => {
     const s = player?.snapshot(), media = s?.media;
     if (document.hidden && s && media && media.timeMs > 0 && media.durationMs > media.timeMs) rememberResume({ bvid: s.item.bvid, part: s.item.part, title: catalog ? `${catalog.detail.title} · P${s.item.part}` : `P${s.item.part}`, timeMs: Math.floor(media.timeMs), durationMs: Math.floor(media.durationMs) });
     else forgetResume();

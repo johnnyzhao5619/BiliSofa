@@ -51,6 +51,13 @@ export function fileUrl(value: string, base?: string): string {
 }
 export const isShare = (server: Pick<NasServer, 'base'>): boolean => server.base.startsWith('smb:');
 export const isUsb = (server: Pick<NasServer, 'base'>): boolean => server.base.startsWith('usb:');
+/** Where a folder is. A media server numbers its folders, and a number does not say what it lies in: `above` lists the folders over it. */
+export interface Where { device: NasServer; folder: string; above?: string[] }
+/** Is it this folder, or one somewhere in it? The same name is enough for the device: a drive comes back under another label, a computer under another address. */
+export function inside({ device, folder, above }: Where, outer: Where): boolean {
+  const kind = (server: NasServer) => server.base.split(':')[0]; if (device.base !== outer.device.base && (kind(device) !== kind(outer.device) || device.name !== outer.device.name)) return false;
+  return folder === outer.folder || (device.base.startsWith('http:') ? !!above?.includes(outer.folder) : !outer.folder || folder.startsWith(`${outer.folder}/`));
+}
 /** The address of a network device, or the drive's own label. */
 export const hostOf = (address: string): string => address.startsWith('http:') ? new URL(address).hostname : own(address).host;
 export function shareServer(host: string, name: string): NasServer { return parseNasServer({ base: `smb://${host}`, control: `smb://${host}`, name: plain(name, 80) || host }); }

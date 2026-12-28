@@ -46,7 +46,8 @@ export function parsePartResumes(raw: string): { schema: 1; resume: PartResumePo
   if (resume.some(p => p.part === 1) || new Set(resume.map(p => `${p.bvid}:p${p.part}`)).size !== resume.length) throw new DomainError('invalid');
   return { schema: 1, resume };
 }
-export function localOwner(value: unknown): string { return value === 'guest' ? value : parseAccountId(value); }
+/** Children keep records of their own (ADR-129), whichever account reads for them. */
+export function localOwner(value: unknown): string { return value === 'guest' || value === 'kids' ? value : parseAccountId(value); }
 export function defaults(): LocalProfile { return { schema: 1, preferences: { resumePrompt: true, jumpSeconds: 10 }, resume: [] }; }
 export function parsePreferences(value: unknown): PlaybackPreferences {
   const v = record(value);

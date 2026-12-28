@@ -36,7 +36,7 @@ export class VodOverlays {
   private frame = 0;
   private closure: Promise<void> = Promise.resolve();
   private unsafe = false;
-  constructor(private readonly owner: ResourceOwner, private readonly shell: TvShell, controls: HTMLElement, private readonly current: () => { access?: VodAccess; catalog?: VodReadResult; media?: MediaSnapshot }) {
+  constructor(private readonly owner: ResourceOwner, private readonly shell: TvShell, controls: HTMLElement, private readonly current: () => { access?: VodAccess; catalog?: VodReadResult; media?: MediaSnapshot }, /** Children see no danmaku, and none is read (ADR-129). */ private readonly plain = false) {
     this.layer.className = 'vod-overlay-plane'; Object.assign(this.layer.style, { position: 'fixed', inset: '0', zIndex: '0', pointerEvents: 'none' }); document.body.append(this.layer);
     this.view = new MediaOverlayView(document, this.layer);
     const placeSubtitles = () => this.view.reserveBottom(controls.classList.contains('vod-controls-hidden') || controls.inert ? 60 : 1080 - controls.getBoundingClientRect().top + 24);
@@ -63,7 +63,7 @@ export class VodOverlays {
     this.session.bind({ accountId: 'guest', generation: ticket, mediaSessionId: catalog.catalog.id, itemKey: `${catalog.catalog.item.bvid}:p${catalog.catalog.item.part}` });
     this.metadataStatus = '正在读取字幕轨道'; this.danmakuStatus = '正在读取弹幕';
     this.store = access?.overlayPreferences; const saved = this.store?.read();
-    this.preferences = saved?.kind === 'ok' ? saved.value : overlayDefaults(); this.preferenceStatus = saved?.kind === 'ok' ? '' : `叠加偏好未读取（${saved?.kind ?? 'unavailable'}），本次使用默认设置`;
+    this.preferences = saved?.kind === 'ok' ? saved.value : overlayDefaults(); if (this.plain) this.preferences.danmaku.enabled = false; this.preferenceStatus = saved?.kind === 'ok' ? '' : `叠加偏好未读取（${saved?.kind ?? 'unavailable'}），本次使用默认设置`;
     this.session.configure(this.preferences);
     const closing = this.closure.then(() => previous?.close()); this.closure = closing.catch(() => { this.unsafe = true; });
     void closing.then(async () => {

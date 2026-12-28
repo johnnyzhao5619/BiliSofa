@@ -32,6 +32,14 @@ import { AppDiagnostics } from './app-diagnostics.ts';
 import { onListSkips } from '../platform/list-skips.ts';
 import { AccountWorkspace } from './account-workspace.ts';
 import { onScreen } from './nas-player.ts';
+import { kidsPage, type KidsMemory } from './kids.ts';
+import { kidsSetup } from './kids-setup.ts';
+import { countKidsTime, enterKids, leaveKids, restPage } from './kids-time.ts';
+import type { Family } from './pin.ts';
+import { nasStore } from '../platform/nas-store.ts';
+import { pinLock } from '../platform/pin.ts';
+import { el } from '../ui/dom.ts';
+import { leaveQuestion, tell } from '../ui/kids-art.ts';
 import { RetainedWrites } from '../../../../packages/bili-client/src/retained-writes.ts';
 import {interactionWrites} from '../platform/interaction-journal.ts';
 import { writeJournal } from '../platform/write-journal.ts';
@@ -61,8 +69,9 @@ const root = document.querySelector<HTMLElement>('#pages')!, overlays = document
 {let notice:ReturnType<typeof setTimeout>|undefined;new MutationObserver(()=>{clearTimeout(notice);const text=feedback.textContent??'';if(text&&!/正在|未确认|扫码|登录|失效|重新打开|权限/.test(text))notice=setTimeout(()=>{if(feedback.textContent===text)feedback.textContent='';},4000);}).observe(feedback,{childList:true,characterData:true,subtree:true});}
 const repository = protectedAccountStore(), login = new LoginCoordinator(repository, () => new IdentityWorkerClient());
 const queues=localQueues();
-const profiles = localProfiles(), diagnostics = new AppDiagnostics('U5-0.70.2'); diagnostics.add('app','started'); onListSkips(() => diagnostics.add('app','list_items_skipped'));document.body.classList.add('product-instant');document.body.classList.add('product-stream');
+const profiles = localProfiles(), diagnostics = new AppDiagnostics('U5-0.71.1'); diagnostics.add('app','started'); onListSkips(() => diagnostics.add('app','list_items_skipped'));document.body.classList.add('product-instant');document.body.classList.add('product-stream');
 const histories=searchHistories();
+const store = nasStore(), kidsMemory: KidsMemory = { levels: [] };
 const writes = new RetainedWrites(writeJournal());
 function writeSummary(id:string){const old=writes.summary(id),video=interactionWrites().summary(id);return old&&video?{total:old.total+video.total,unknown:old.unknown+video.unknown}:undefined;}
 let workspace: AccountWorkspace;
@@ -76,10 +85,12 @@ function message(error: unknown): string {
 }
 async function selection(action: () => Promise<void>, success: () => string): Promise<void> {
   const epoch = ++selectionEpoch; selecting = true; feedback.textContent = '正在核对账号身份，按返回可取消';
+  // The page is gone while the account is checked: children look at a hopping sofa meanwhile.
+  const wait = el('div'); if (store.kids) { tell(wait, 'busy'); wait.classList.add('kids-wait'); document.body.append(wait); }
   let outcome: 'verified' | 'cancelled' | 'failed' = 'cancelled';
   try { const pending = action(); feedback.tabIndex = -1; feedback.focus(); await pending; outcome = workspace.state.kind === 'active' ? 'verified' : 'cancelled'; if (epoch === selectionEpoch) feedback.textContent = success(); }
   catch (e) { outcome = e instanceof DomainError && e.code === 'cancelled' ? 'cancelled' : 'failed'; if (epoch === selectionEpoch) feedback.textContent = message(e); }
-  finally { if (epoch === selectionEpoch) { selecting = false; diagnostics.add('account', outcome); } }
+  finally { wait.remove(); if (store.kids) feedback.textContent = ''; if (epoch === selectionEpoch) { selecting = false; diagnostics.add('account', outcome); } }
 }
 /** ADR-102: which step of the media source failed, in fixed words; hosts appear only as a class. */
 function stepNote(s:SourceStep|undefined):string{
@@ -112,6 +123,10 @@ async function openPgcMedia(seasonId:string,caps:VodCapabilities):Promise<PgcAcc
 
 const shell = new TvShell(document, root, overlays, (route, owner): HTMLElement => {
   const state = workspace?.state;
+  // ADR-129: what the PIN opened closes with the page, and in kids mode every page is the children's, unless a grown-up is choosing for them.
+  if (route.page !== 'private' || !store.open) { store.open = false; delete productMemory.vault; }
+  const { kids } = store, tending = store.tending &&= route.page === 'kids'; document.body.classList.toggle('for-kids', kids && !tending);
+  if (kids && !tending) { store.open = false; if (store.kidsLeft() <= 0) return restPage(family); }
   const profile = profiles.profile(state?.kind === 'active' ? state.account.id : 'guest');
   const queue=queues.profile(state?.kind==='active'?state.account.id:'guest');
   const history=histories.profile(state?.kind==='active'?state.account.id:'guest');
@@ -123,6 +138,8 @@ const shell = new TvShell(document, root, overlays, (route, owner): HTMLElement 
       const candidate=value as VodAccess;if(!candidate||typeof candidate.read!=='function'||typeof candidate.transport!=='function'||typeof candidate.close!=='function')throw new DomainError('invalid');return candidate;
     });
   };
+  if (kids && !tending) { const device = vodRuntimeStatus(), caps = device?.kind === 'available' ? device.capabilities : undefined; return kidsPage(owner, family, kidsMemory, { workspace, profile: profiles.profile('kids'), feedback, diagnostics, vod: caps && { caps, open: () => openVodAccess(caps) }, wake: () => { void use(store.kidsAccount); } }); }
+  if (route.page === 'kids') { kidsMemory.levels = []; const view = kidsSetup(owner, family, workspace); if (!kids) return wrap(view); const room = el('section', 'tv-content kids-parents'); room.dataset.initialFocusId = view.dataset.initialFocusId!; room.append(view); return room; }
   // ADR-113 #4 (P1-2b): the account lives in Settings as its first group; the account route opens Settings on it.
   if (route.page === 'settings' || route.page === 'account') {const view=localSettings(owner, shell, profile, diagnostics, () => state?.kind === 'active' ? writeSummary(state.account.id) : 'guest',history,state?.kind==='active'?()=>{shell.openModal('read-cache-clear',child=>readCacheClear(child,shell,workspace),'cache-keep');}:undefined,queue,()=>{void shell.navigateTop({page:'home'});},state?.kind==='active'?()=>homeSnapshots().clearAccount(state.account.id):undefined);const probeDevice=vodRuntimeStatus(),probeCaps=probeDevice?.kind==='available'?probeDevice.capabilities:undefined;
     // R07 rate probe (ADR-095) lives in 帮助与诊断 and only runs when the viewer starts it.
@@ -154,7 +171,7 @@ const shell = new TvShell(document, root, overlays, (route, owner): HTMLElement 
     // ADR-113: the card menu's 稍后再看 uses the signed-in account's own interaction lane.
     const openInteractions=state?.kind==='active'?(bvid:string)=>workspace.read((runtime,scope,signal)=>{if(!runtime.openInteractions)throw new DomainError('unsupported');return runtime.openInteractions(bvid,scope,signal);},value=>{const lane=value as import('../../../../packages/contracts/src/video-interactions-dto.ts').VideoInteractionAccess;if(!lane||typeof lane.read!=='function'||typeof lane.submit!=='function'||typeof lane.close!=='function')throw new DomainError('invalid');return lane;}):undefined;
     const vod=caps?{caps,open:()=>openVodAccess(caps),openPgc:(seasonId:string)=>openPgcMedia(seasonId,caps),...(openInteractions?{interactions:openInteractions}:{}),playLive:(card:import('../../../../packages/contracts/src/live-search.ts').LiveSearchCard)=>playLive({roomId:card.roomId,title:card.title,owner:card.owner,category:card.category,state:card.state}),...(state?.kind==='active'?{follows:(child:ResourceOwner)=>pgcFollows(child,workspace)}:{})}:undefined;
-    return wrap(productPage(owner,shell,route,productMemory,{profile,queue,history,feedback,diagnostics,workspace,unavailable,vod}));
+    return wrap(productPage(owner,shell,route,productMemory,{family,profile,queue,history,feedback,diagnostics,workspace,unavailable,vod}));
   }
   function accountView():HTMLElement {
   const section = document.createElement('section');
@@ -200,7 +217,7 @@ const shell = new TvShell(document, root, overlays, (route, owner): HTMLElement 
           const retained = document.createElement('p'); retained.textContent = '搜索历史和本机队列也会清除'; modal.append(retained);
           modal.append(button('keep-account', '保留账号', () => { void shell.back(); }), button('confirm-remove', '确认移除', () => {
             void (async () => {
-              await shell.back(); await workspace.select(); forgetProfile(account.id); homeSnapshots().clearAccount(account.id);
+              await shell.back(); await workspace.select(); forgetProfile(account.id); if (store.dropFavorites(account.id)) profiles.profile('kids').clear(); homeSnapshots().clearAccount(account.id);
               const removed = profiles.profile(account.id).clear(); diagnostics.add('local',removed === 'deleted' ? 'deleted' : 'delete_unconfirmed');
               const searchRemoved=histories.profile(account.id).clear(),queueRemoved=queues.profile(account.id).clear();
               if (removed !== 'deleted'||searchRemoved!=='deleted'||queueRemoved!=='deleted') { feedback.textContent = '本地记录清除未确认，账号已保留，可重试移除'; await shell.navigate({ page: 'account' }); return; }
@@ -215,13 +232,14 @@ const shell = new TvShell(document, root, overlays, (route, owner): HTMLElement 
   }
 }, isBack, () => {
   if (shell.restartRequired) { exitApplication(); return; }
+  const quit = () => { void Promise.all([workspace.dispose(), publicKernel().close()]).then(([closed]) => { if (closed) { disposed = true; exitApplication(); } else feedback.textContent = '资源关闭未确认，请使用系统返回键退出应用'; }); };
+  if (store.kids) { shell.openModal('exit', () => leaveQuestion(() => { void shell.back(); }, quit, () => { void shell.back().then(() => leaveKids(family)); })); return; }
   shell.openModal('exit', () => {
     const modal = document.createElement('section'), title = document.createElement('h2'); title.id = 'exit-title'; title.textContent = '退出 BiliSofa？'; modal.setAttribute('aria-labelledby', title.id); modal.append(title);
-    modal.append(button('stay', '继续使用', () => { void shell.back(); }), button('exit', '退出', () => {
-      void Promise.all([workspace.dispose(), publicKernel().close()]).then(([closed]) => { if (closed) { disposed = true; exitApplication(); } else feedback.textContent = '资源关闭未确认，请使用系统返回键退出应用'; });
-    })); return modal;
+    modal.append(button('stay', '继续使用', () => { void shell.back(); }), button('exit', '退出', quit)); return modal;
   });
 }, 15000, () => { if (selecting && !document.hidden) void use(); }, mediaCommand);
+const family: Family = { shell, store, pin: pinLock(), say: text => { feedback.textContent = text; } };
 diagnostics.add('app', registerMediaKeys() === 'registered' ? 'media_keys_registered' : 'media_keys_unavailable');
 workspace = new AccountWorkspace(shell, repository, accountRuntime, undefined, 16000, writes, true);
 /** ADR-128: a video from the viewer's own NAS or USB drive stays open while something else is in front, such as the TV's page for a drive just
@@ -234,8 +252,9 @@ onScreen.closed = () => {
 };
 const visibility = () => {
   if (disposed) return;
-  const { player } = onScreen;
-  if (player) {
+  const { player } = onScreen, secret = store.open; if (document.hidden) store.open = store.tending = false;
+  // ADR-129: a private video closes instead, and its folder asks for the PIN again.
+  if (player && (accountWaits || document.hidden && !secret)) {
     if (document.hidden) { diagnostics.add('lifecycle','suspended'); accountWaits = true; player.leave(); void publicKernel().close(); dropWarmAccountKernel(); }
     else { diagnostics.add('lifecycle','resumed'); player.back(); }
     return;
@@ -253,6 +272,12 @@ setTimeout(() => { if (disposed) return; const idle = (globalThis as { requestId
 // 0.50.0 (ADR-099): a cold start asks who is watching before any private content is read.
 void shell.start().then(() => {
   if (disposed) return;
+  countKidsTime(family);
+  // Children are not asked who is watching; the account of their favourites is checked at once.
+  if (store.kids) { if (store.kidsLeft() > 0 && store.favorites().some(f => f.account === store.kidsAccount)) void use(store.kidsAccount); return; }
   // ADR-109: with saved accounts, the account kernel compiles while the viewer chooses (no jar, no request).
-  void openLaunchChooser(shell, { accounts: () => repository.list().then(list => { if (list.length) prewarmAccountKernel(); return list; }), use: async id => { await use(id); return id === undefined ? workspace.state.kind !== 'active' : workspace.state.kind === 'active' && workspace.state.account.id === id; }, addAccount: () => { void shell.navigateTop({ page: 'account' }); } });
+  void openLaunchChooser(shell, { accounts: () => repository.list().then(list => { if (list.length) prewarmAccountKernel(); return list; }), use: async id => { await use(id); return id === undefined ? workspace.state.kind !== 'active' : workspace.state.kind === 'active' && workspace.state.account.id === id; }, addAccount: () => { void shell.navigateTop({ page: 'account' }); }, kids: { ticked: !!store.favorites().length || !!store.places('kids').length, enter(account) {
+    if (this.ticked) { const owner = store.kidsOwner(account); enterKids(family, owner, async () => { if (owner) await use(owner); }); return; }
+    void (account ? use(account) : Promise.resolve()).then(() => shell.restart()).then(() => shell.navigateTop({ page: 'kids' }));
+  } } });
 });

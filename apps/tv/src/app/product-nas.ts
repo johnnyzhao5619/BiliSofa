@@ -1,35 +1,36 @@
 import { DomainError } from '../../../../packages/contracts/src/index.ts';
-import { fileUrl, hostOf, isShare, isUsb, NAS_ROOT, nasKey, shareServer, sortNasEntries, type NasEntry, type NasServer, type NasVideo } from '../../../../packages/contracts/src/nas.ts';
-import { randomBelow } from '../../../../packages/media/src/shuffle.ts';
+import { fileUrl, hostOf, isShare, isUsb, nasKey, shareServer, sortNasEntries, type NasEntry, type NasServer, type NasVideo, type Where } from '../../../../packages/contracts/src/nas.ts';
 import { connectNas, findNas, listNas } from '../platform/nas-client.ts';
 import { nasShare } from '../platform/nas-share.ts';
 import { usb } from '../platform/usb.ts';
-import { nasStore, type NasRecent, type NasResume } from '../platform/nas-store.ts';
+import type { NasRecent, NasResume, Place } from '../platform/nas-store.ts';
 import { diagnosticAddress } from '../platform/samsung.ts';
 import { clockTime } from '../ui/content-card.ts';
 import type { AppDiagnostics } from './app-diagnostics.ts';
+import { choose as chooseFrom } from './dialogs.ts';
+import { addFolders } from './folder-picker.ts';
+import { coded, filmsOf, folderRun, randomRun, readPlace, trouble, videoRoot } from './home-files.ts';
 import { openNasPlayer, type NasRun } from './nas-player.ts';
+import { newPin, type Family } from './pin.ts';
 import { frameBack, productButton } from './product-frame.ts';
 import type { ResourceOwner } from './resource-owner.ts';
 import type { TvShell } from './tv-shell.ts';
 interface Level { id: string; title: string; focusId: string; }
 /** Where the viewer was, kept while the app runs. */
-export interface NasMemory { path: Level[]; /** The USB drive being looked at; else the remembered NAS. */ drive?: NasServer | undefined; }
-interface Services { feedback: HTMLElement; diagnostics: AppDiagnostics; jumpSeconds: number; playable: boolean; }
+export interface NasMemory { path: Level[]; /** The USB drive being looked at; else the remembered NAS. */ drive?: NasServer | undefined; /** Behind the PIN (ADR-129): the private folders, and which of them is open. */ secret?: { place?: Place | undefined }; }
+interface Services { family: Family; feedback: HTMLElement; diagnostics: AppDiagnostics; jumpSeconds: number; playable: boolean; }
 const COLUMNS = 4, CHUNK = 120, DRIVES_MS = 3000;
 const RESUME: readonly (readonly [NasResume, string])[] = [['continue', '自动从上次的位置继续'], ['ask', '每次先问我'], ['start', '总是从头播放（仍显示看到哪里）'], ['off', '不记录']];
-const VIDEOS = /^(视频|影片|影像|videos?|movies?)$/i, BY_FOLDER = /^(文件夹|資料夾|folders?|by folder)$/i;
-/** ADR-121 我的 NAS: find a DLNA server once, then folders and videos like a file list. ADR-128: the same page shows a USB drive. */
+/** ADR-121 我的 NAS: find a DLNA server once, then folders and videos like a file list. ADR-128: the same page shows a USB drive. ADR-129: and, once the PIN was entered, the private folders. */
 export function productNas(owner: ResourceOwner, shell: TvShell, memory: NasMemory, services: Services): HTMLElement {
   const node = document.createElement('section'), title = document.createElement('h1'), tools = document.createElement('div'), status = document.createElement('p'), grid = document.createElement('div'), recents = document.createElement('div'), folders = document.createElement('div'), videos = document.createElement('div'), heading = document.createElement('h2');
   node.className = 'tv-nas'; tools.className = 'tv-filters'; status.className = 'tv-status'; status.setAttribute('role', 'status'); heading.textContent = '继续观看'; recents.className = videos.className = 'tv-nas-grid tv-nas-videos'; folders.className = 'tv-nas-grid';
-  const store = nasStore(); let server: NasServer | undefined, choosing = false, reading: AbortController | undefined, entries: NasEntry[] = [], shown = 0, marks: (() => void)[] = [];
+  const { family } = services, { store } = family, { secret } = memory; let server: NasServer | undefined, choosing = false, reading: AbortController | undefined, entries: NasEntry[] = [], shown = 0, marks: (() => void)[] = [];
   const button = (id: string, label: string, action: () => void) => productButton(id, label, () => { if (!owner.signal.aborted) action(); });
   /** A newer read replaces the older one; leaving the page ends both. */
   function begin(): AbortController { reading?.abort(); return reading = new AbortController(); }
   const abort = () => reading?.abort(); owner.signal.addEventListener('abort', abort, { once: true });
-  const coded = (error: unknown, code: string) => error instanceof DomainError && error.code === code;
-  const reason = (error: unknown) => server && isUsb(server) ? 'U 盘读不到，请确认它还插在电视上' : coded(error, 'login') ? '用户名或密码不对，请重新登录' : coded(error, 'permission') ? '这个用户没有权限打开这个文件夹' : error instanceof DomainError && error.code === 'timeout' ? 'NAS 没有响应，硬盘可能刚从休眠中唤醒，请再试一次' : error instanceof DomainError && error.code === 'unsupported' ? '这个地址没有可用的媒体服务' : '连不上 NAS，请确认它已开机，并且和电视在同一个网络';
+  const reason = (error: unknown) => trouble(error, server);
   /** Moves the focus only when the viewer is still on this page's content (or has just arrived). */
   function land(target: HTMLElement | null | undefined): void {
     const active = document.activeElement as HTMLElement | null;
@@ -61,9 +62,13 @@ export function productNas(owner: ResourceOwner, shell: TvShell, memory: NasMemo
     const mark = () => { const { at, done } = store.progress(video); detail.textContent = [done ? '✓ 看过' : at ? `看到 ${clockTime(at / 1000)}` : '', quality(video), video.format].filter(Boolean).join(' · '); bar.hidden = !at || !video.durationMs; bar.value = at; };
     cover.append(bar); mark(); marks.push(mark); b.append(cover, name, detail); return b;
   }
+  /** Which folder is on the screen, and for a media server what it lies in. */
+  const here = (path = memory.path): Where => ({ device: server!, folder: path.at(-1)!.id, ...(server!.base.startsWith('http:') ? { above: [...path.slice(0, -1).map(level => level.id).reverse(), ...secret?.place?.above ?? []] } : {}) });
+  /** What is private is on no list; behind the PIN everything is. */
+  const seen = (folder: string) => !!secret || !store.hidden({ device: server!, folder });
   /** Half-watched videos, on the first page only. */
   function drawRecent(): void {
-    const items = memory.path.length === 1 ? store.recent().slice(0, COLUMNS) : [];
+    const items = (secret ? secret.place ? [] : store.recent('private') : memory.path.length === 1 ? store.recent().filter(r => !store.hidden(r)) : []).slice(0, COLUMNS);
     recents.replaceChildren(...items.map((item, i) => videoCard(item.video, `nas-recent-${i}`, () => { void resume(item); }))); heading.hidden = recents.hidden = !items.length;
   }
   /** A long folder is drawn in steps, the next one when the focus comes near the end. */
@@ -75,98 +80,79 @@ export function productNas(owner: ResourceOwner, shell: TvShell, memory: NasMemo
   grid.addEventListener('focusin', near);
   const list = (folder: string, signal: AbortSignal) => listNas(server!, folder, signal, (done, total) => { if (!signal.aborted) status.textContent = `正在读取 ${done}/${total}`; });
   function show(items: NasEntry[], focusId?: string): void {
-    entries = sortNasEntries(items, store.view().order === 'date'); shown = 0; marks = []; for (const block of [folders, videos]) block.replaceChildren(); grid.replaceChildren(heading, recents, folders, videos); drawRecent();
+    items = items.filter(e => e.kind !== 'folder' || seen(e.id)); entries = sortNasEntries(items, store.view().order === 'date'); shown = 0; marks = []; for (const block of [folders, videos]) block.replaceChildren(); grid.replaceChildren(heading, recents, folders, videos); drawRecent();
     const films = items.filter(e => e.kind === 'video').length, inner = items.length - films; folders.hidden = !inner; videos.hidden = !films;
-    title.textContent = memory.path.length > 1 ? memory.path.at(-1)!.title : root();
+    title.textContent = secret || memory.path.length > 1 ? memory.path.at(-1)!.title : root();
     status.textContent = items.length ? [inner ? `${inner} 个文件夹` : '', films ? `${films} 个视频` : ''].filter(Boolean).join(' · ') : '这里没有视频';
-    order.textContent = `排序：${store.view().order === 'date' ? '最新' : '名称'}`; tools.replaceChildren(...(items.length ? [random] : []), ...(films > 1 ? [order] : []), refresh, records, ...places());
+    order.textContent = `排序：${store.view().order === 'date' ? '最新' : '名称'}`; tools.replaceChildren(...(items.length ? [random] : []), ...(films > 1 ? [order] : []), refresh, ...(secret ? memory.path.length === 1 ? [unhide] : [] : [records, door, ...places()]));
     draw(Math.max(CHUNK, Number(/^nas-item-(\d+)$/.exec(focusId ?? '')?.[1] ?? 0) + COLUMNS * 4));
     land(focusId && node.querySelector<HTMLElement>(`[data-focus-id="${focusId}"]`) || grid.querySelector<HTMLElement>('button') || refresh);
   }
   /** The password was changed on the other side: ask at once. */
-  const again = (error: unknown) => { const ask = !!server && isShare(server) && coded(error, 'login'); if (ask) shareForm(hostOf(server!.base), '用户名或密码不对，请重新登录'); return ask; };
+  const again = (error: unknown) => { const ask = !secret && !!server && isShare(server) && coded(error, 'login'); if (ask) shareForm(hostOf(server!.base), '用户名或密码不对，请重新登录'); return ask; };
   async function load(path: Level[], focusId?: string): Promise<void> {
-    const { signal } = begin(); choosing = false; status.textContent = '正在打开…';
+    const { signal } = begin(); choosing = false; status.textContent = '正在打开…'; while (!secret && path.length > 1 && store.hidden(here(path))) path = path.slice(0, -1);
     try {
       const items = await list(path.at(-1)!.id, signal);
       if (signal.aborted) return; memory.path = path; show(items, focusId);
     } catch (error) { if (!signal.aborted && !again(error)) { status.textContent = reason(error); if (!tools.contains(refresh)) tools.replaceChildren(refresh, ...places()); wire(); land(entries.length ? null : refresh); } }
   }
   function enter(folder: string, name: string, from: string): Promise<void> { return load([...memory.path.slice(0, -1), { ...memory.path.at(-1)!, focusId: from }, { id: folder, title: name, focusId: '' }]); }
-  /** Servers open on 音乐/视频/图片 and views by date or title; go straight to the video folders. */
   async function start(): Promise<void> {
     const { signal } = begin(); choosing = false; title.textContent = root(); status.textContent = isUsb(server!) ? '正在打开…' : '正在连接 NAS…'; tools.replaceChildren(refresh, ...places()); wire(); land(refresh);
     try {
-      const plain = isShare(server!) || isUsb(server!); let folder = plain ? '' : NAS_ROOT, items = await list(folder, signal);
-      for (let depth = 0; depth < 5 && !plain; depth++) {
-        const next = items.find(e => e.kind === 'folder' && (depth === 0 && VIDEOS.test(e.title) || depth > 0 && BY_FOLDER.test(e.title))) ?? (items.length === 1 && items[0]!.kind === 'folder' ? items[0] : undefined);
-        if (!next) break;
-        folder = next.id; items = await list(folder, signal);
-      }
+      const { folder, items } = await videoRoot(server!, id => list(id, signal));
       if (signal.aborted) return; memory.path = [{ id: folder, title: server!.name, focusId: '' }]; show(items);
     } catch (error) { if (!signal.aborted && !again(error)) { status.textContent = reason(error); land(refresh); } }
   }
-  function open(video: NasVideo, run: NasRun, at?: number, device = server!): void {
+  function open(video: NasVideo, run: NasRun, at?: number, { device, above }: Where = here()): void {
     if (!services.playable) { services.feedback.textContent = '当前平台缺少可用播放器'; return; }
     // The card the viewer started from must still be there on return, so 继续观看 is redrawn only when it was not used.
     const from = recents.contains(document.activeElement);
-    openNasPlayer(shell, video, run, { from: at, store, device, diagnostics: services.diagnostics, jumpSeconds: services.jumpSeconds, closed: () => { if (owner.signal.aborted) return; for (const mark of marks) mark(); if (!from && grid.contains(recents)) { drawRecent(); wire(); } } });
+    openNasPlayer(shell, video, run, { from: at, store, device, above, quiet: !!secret, diagnostics: services.diagnostics, jumpSeconds: services.jumpSeconds, closed: () => { if (owner.signal.aborted) return; for (const mark of marks) mark(); if (!from && grid.contains(recents)) { drawRecent(); wire(); } } });
   }
-  function folderRun(folder: string, films: readonly NasVideo[], first: NasVideo): NasRun {
-    let at = films.indexOf(first);
-    return { get label() { return `${at + 1} / ${films.length}`; }, resume: true, step: async direction => { const next = films[at + direction]; if (next) at += direction; return next; }, list: { folder, videos: films, at: () => at, choose: index => films[at = index]! } };
-  }
-  const filmsOf = (items: readonly NasEntry[]) => items.filter((e): e is NasVideo => e.kind === 'video');
   function play(video: NasVideo): void {
     const run = folderRun(memory.path.at(-1)!.id, filmsOf(entries), video), { at } = store.progress(video);
     if (store.view().resume !== 'ask' || !at) { open(video, run); return; }
     choose('nas-resume', video.title, [[`从 ${clockTime(at / 1000)} 继续`, () => open(video, run, at)], ['从头播放', () => open(video, run, 0)]]);
   }
-  /** A short list over the page; the choice runs after it has closed, with the focus back on its card. */
-  function choose(modal: string, name: string, options: readonly (readonly [string, () => void])[], current = 0, note = ''): void {
-    shell.openModal(modal, () => {
-      const box = document.createElement('section'), head = document.createElement('h2'), text = document.createElement('p'), rows = document.createElement('div'); box.className = 'vod-picker'; rows.className = 'vod-grid vod-rate-list'; head.textContent = name; text.textContent = note; text.hidden = !note;
-      rows.append(...options.map(([label, action], i) => { const b = button(`${modal}-${i}`, label, () => { void shell.back().then(() => { if (!owner.signal.aborted) action(); }); }); if (note) b.setAttribute('aria-pressed', String(i === current)); return b; }));
-      box.append(head, text, rows); return box;
-    }, `${modal}-${current}`);
-  }
+  const choose = (modal: string, name: string, options: readonly (readonly [string, () => void])[], current?: number, note = ''): void => chooseFrom(shell, modal, name, note, options.map(([label, action]) => [label, () => { if (!owner.signal.aborted) action(); }] as const), current, current);
   const redraw = () => { for (const mark of marks) mark(); drawRecent(); wire(); };
   const records = button('nas-records', '播放记录', () => {
     const now = store.view().resume;
-    choose('nas-records-menu', '播放记录', [...RESUME.map(([value, label]) => [label, () => { store.keepView({ resume: value }); redraw(); }] as const), ['清除全部播放记录', () => { store.clearRecords(); services.feedback.textContent = '已清除全部播放记录'; redraw(); }]], RESUME.findIndex(([value]) => value === now), '再次打开看过一半的视频时怎么办。记录只保存在这台电视上。');
+    choose('nas-records-menu', '播放记录', [...RESUME.map(([value, label]) => [label, () => { store.keepView({ resume: value }); redraw(); }] as const), ['清除全部播放记录', () => { store.clearRecords('home'); services.feedback.textContent = '已清除全部播放记录'; redraw(); }]], RESUME.findIndex(([value]) => value === now), '再次打开看过一半的视频时怎么办。记录只保存在这台电视上。');
   });
   /** Reads the folder again first: its address may have changed, and the next episode comes from it. */
   async function resume(item: NasRecent): Promise<void> {
     const { signal } = begin(), before = status.textContent; status.textContent = '正在打开…';
     try {
-      // A USB drive may come back under another name, so every drive with that folder is asked, the same one first.
-      const same = (d: NasServer) => Number(d.base === item.device.base), all = isUsb(item.device) ? (await usb().drives()).sort((a, b) => same(b) - same(a)) : [item.device]; let failure: unknown, read = false;
-      for (const device of all) try {
-        const films = filmsOf(sortNasEntries(await listNas(device, item.folder, signal), store.view().order === 'date')), video = films.find(film => nasKey(film) === nasKey(item.video)); if (signal.aborted) return; read = true;
-        if (video) { status.textContent = before; open(video, folderRun(item.folder, films, video), store.progress(video).at, device); return; }
-      } catch (error) { failure = error; }
-      if (signal.aborted) return; if (!read) { if (isUsb(item.device)) { status.textContent = '这个视频在 U 盘里，请先插上 U 盘'; return; } throw failure; }
-      store.drop(item.video); drawRecent(); wire(); status.textContent = '这个视频已经不在原来的文件夹里'; land(grid.querySelector<HTMLElement>('button'));
-    } catch (error) { if (!signal.aborted) status.textContent = reason(error); }
+      const found = await readPlace(item, signal, (items, device) => { const films = filmsOf(sortNasEntries(items, store.view().order === 'date')), video = films.find(film => nasKey(film) === nasKey(item.video)); return video && { video, films, device }; });
+      if (signal.aborted) return; if (found) { status.textContent = before; open(found.video, folderRun(item.folder, found.films, found.video), store.progress(found.video).at, { ...item, device: found.device }); return; }
+      store.drop(item.video, secret ? 'private' : 'home'); drawRecent(); wire(); status.textContent = '这个视频已经不在原来的文件夹里'; land(grid.querySelector<HTMLElement>('button') ?? tools.querySelector('button'));
+    } catch (error) { if (!signal.aborted) status.textContent = isUsb(item.device) ? '这个视频在 U 盘里，请先插上 U 盘' : trouble(error, item.device); }
   }
   async function playRandom(): Promise<void> {
-    const { signal } = begin(), folder = memory.path.at(-1)!.id, known = new Map<string, Promise<NasEntry[]>>([[folder, Promise.resolve(entries)]]), played = new Set<string>(), history: NasVideo[] = []; let at = -1;
-    // The player outlives this button's read; it ends with the page.
-    const read = (key: string) => { let value = known.get(key); if (!value) { value = listNas(server!, key, owner.signal).catch((error: unknown) => { if (coded(error, 'permission')) return []; throw error; }); value.catch(() => known.delete(key)); known.set(key, value); } return value; };
-    const step = async (direction: 1 | -1): Promise<NasVideo | undefined> => {
-      if (direction < 0) return at > 0 ? history[--at] : undefined;
-      if (at + 1 < history.length) return history[++at];
-      const next = await randomBelow(folder, read, played) as NasVideo | undefined;
-      if (next) { played.add(next.id); history.push(next); at = history.length - 1; }
-      return next;
-    };
-    const before = status.textContent; status.textContent = '正在随机挑选…';
-    try { const first = await step(1); if (signal.aborted) return; status.textContent = first ? before : '这里没有可以随机播放的视频'; if (first) open(first, { label: '随机播放', resume: false, step }); }
+    const { signal } = begin(), run = randomRun(server!, memory.path.at(-1)!.id, owner.signal, seen, entries), before = status.textContent; status.textContent = '正在随机挑选…';
+    try { const first = await run.step(1); if (signal.aborted) return; status.textContent = first ? before : '这里没有可以随机播放的视频'; if (first) open(first, run); }
     catch (error) { if (!signal.aborted) status.textContent = reason(error); }
   }
   const random = button('nas-random', '随机播放', () => { void playRandom(); }), refresh = button('nas-refresh', '刷新', () => reopen());
   const reopen = () => { grid.replaceChildren(); void (memory.path.length ? load(memory.path) : start()); };
   const order = button('nas-order', '', () => { store.keepView({ order: store.view().order === 'date' ? 'name' : 'date' }); show(entries, 'nas-order'); });
+  const door = button('nas-private', '私密文件夹', () => { void shell.navigateTop({ page: 'private' }); });
+  const add = button('nas-add-private', '＋ 添加文件夹', () => { void addFolders(family, 'private', owner.signal, () => { if (!owner.signal.aborted) vault(); }); }); add.className = 'tv-nas-item';
+  const unhide = button('nas-unhide', '取消私密', () => { store.tick('private', secret!.place!); family.say('不再是私密文件夹'); vault(); }), repin = button('nas-pin', '修改密码', () => newPin(family, () => {})), out = button('nas-home', '我的 NAS', () => leave());
+  const leave = () => { void shell.navigateTop({ page: 'nas' }); };
+  /** The private folders and what was watched of them. */
+  function vault(): void {
+    begin(); delete secret!.place; memory.path = []; server = undefined; marks = []; entries = []; shown = 0; title.textContent = '私密文件夹'; tools.replaceChildren(out, repin); grid.replaceChildren(heading, recents, folders, videos); drawRecent();
+    const all = store.places('private'); folders.replaceChildren(...all.map((place, i) => serverCard(`nas-secret-${i}`, place.title, isUsb(place.device) ? 'U 盘' : place.device.name, () => { void unlock(place); })), add); videos.replaceChildren(); videos.hidden = true; folders.hidden = false;
+    status.textContent = all.length ? '这些文件夹不出现在列表、随机播放和继续观看里。离开这一页就会锁上。' : '按“＋ 添加文件夹”，勾选只想自己看的文件夹。勾选后，要在这里输入密码才能看到它们。'; wire(); const first = grid.querySelector<HTMLElement>('button') ?? out; node.dataset.initialFocusId = id(first)!; land(first);
+  }
+  async function unlock(place: Place): Promise<void> {
+    const { signal } = begin(); status.textContent = '正在打开…';
+    try { const found = await readPlace(place, signal, (items, device) => ({ items, device })); if (!found || signal.aborted) return; secret!.place = place; server = memory.drive = found.device; memory.path = [{ id: place.folder, title: place.title, focusId: '' }]; show(found.items); } catch (error) { if (!signal.aborted) status.textContent = trouble(error, place.device); }
+  }
   const change = button('nas-change', '更换 NAS', () => setup());
   /** The first page of a USB drive goes back to the NAS; the NAS page offers the drives while one is plugged in. */
   let drives: NasServer[] = []; const root = () => server && isUsb(server) ? 'U 盘' : '我的 NAS', places = () => server && isUsb(server) ? [home] : [stick, change];
@@ -232,13 +218,14 @@ export function productNas(owner: ResourceOwner, shell: TvShell, memory: NasMemo
     grid.replaceChildren(...(known.length ? [cards] : [])); tools.replaceChildren(stick, search, share, manual, ...kept); wire(); node.dataset.initialFocusId = 'nas-find'; land(search);
   }
   frameBack.set(node, () => {
+    if (secret && memory.path.length < 2) { if (secret.place) vault(); else leave(); return true; }
     if (choosing && server) { reopen(); return true; }
     if (memory.path.length < 2) { if (!server || !isUsb(server)) return false; leaveDrive(); return true; }
     const path = memory.path.slice(0, -1); void load(path, path.at(-1)!.focusId); return true;
   });
   node.append(title, tools, status, grid);
   owner.add('nas-page', () => { owner.signal.removeEventListener('abort', abort); grid.removeEventListener('focusin', near); reading?.abort(); clearTimeout(looking); });
-  server = memory.drive ?? store.server(); void look();
-  if (!server) setup(); else if (memory.path.length) { title.textContent = memory.path.at(-1)!.title; tools.replaceChildren(refresh, ...places()); wire(); void load(memory.path, shell.navigation.current.anchor.focusId); } else void start();
+  server = memory.drive ?? store.server(); if (!secret) void look();
+  if (secret && !secret.place) vault(); else if (!server) setup(); else if (memory.path.length) { title.textContent = memory.path.at(-1)!.title; tools.replaceChildren(refresh, ...(secret ? [] : places())); wire(); void load(memory.path, shell.navigation.current.anchor.focusId); } else void start();
   return node;
 }

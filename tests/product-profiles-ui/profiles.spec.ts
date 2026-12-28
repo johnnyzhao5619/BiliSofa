@@ -16,7 +16,7 @@ async function launch(page:Page,{accounts=1,welcome=false,expired=false}={}){
 const chooser=(page:Page)=>page.locator('.tv-launch');
 test('ADR-099 with saved accounts the app opens on 谁在观看, one card per account, focus on the first, plus guest and add',async({page})=>{
  const errors=await launch(page,{accounts:2});await expect(chooser(page).locator('h1')).toHaveText('谁在观看？');
- await expect(page.locator('.tv-launch-card')).toHaveCount(4);await expect(page.locator('[data-focus-id=launch-account-bili_101]')).toBeFocused();
+ await expect(page.locator('.tv-launch-card')).toHaveCount(5);await expect(page.locator('[data-focus-id=launch-account-bili_101]')).toBeFocused();
  await page.keyboard.press('ArrowRight');await expect(page.locator('[data-focus-id=launch-account-bili_202]')).toBeFocused();expect(errors).toEqual([]);
 });
 test('ADR-099 choosing an account verifies it, closes the chooser and is remembered for the next launch',async({page})=>{

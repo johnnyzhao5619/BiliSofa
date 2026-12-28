@@ -39,6 +39,8 @@ export interface LibraryEntry {
   seasonId?: string;
   folderKey?: string;
   count?: number;
+  /** Parts of a favourite video, when the source lists them. */
+  parts?: number;
 }
 export interface LibraryPage {
   page: number;
@@ -114,6 +116,6 @@ export class ProductLibraryRead {
     }
     const result = await this.load((r, s, a) => { if (!r.readFavoriteItems)
       throw new DomainError('unsupported'); return r.readFavoriteItems({ folderKey: source.folderKey, page }, s, a); }, parseFavoriteItemsPage, controller);
-    return { page: result.page, noMore: result.noMore, items: result.items.map((card, i) => ({ id: 'favorite-' + (card.bvid ?? page + '-' + i), title: card.title, subtitle: card.kind === 'ugc' ? '收藏视频' : card.kind === 'pgc' ? '番剧影视' : card.kind === 'course' ? '课程' : '类型未提供', badge: card.kind === 'ugc' ? '首P' : '收藏', description: `${card.providedParts ? card.providedParts + ' 个分P信息' : '源未提供分P信息'}；来源：账号收藏`, ...(card.cover ? { cover: card.cover } : {}), ...(card.kind === 'ugc' && card.bvid ? { target: { bvid: card.bvid, part: 1 } } : {}) })) };
+    return { page: result.page, noMore: result.noMore, items: result.items.map((card, i) => ({ id: 'favorite-' + (card.bvid ?? page + '-' + i), title: card.title, subtitle: card.kind === 'ugc' ? '收藏视频' : card.kind === 'pgc' ? '番剧影视' : card.kind === 'course' ? '课程' : '类型未提供', badge: card.kind === 'ugc' ? '首P' : '收藏', description: `${card.providedParts ? card.providedParts + ' 个分P信息' : '源未提供分P信息'}；来源：账号收藏`, ...(card.providedParts ? { parts: card.providedParts } : {}), ...(card.cover ? { cover: card.cover } : {}), ...(card.kind === 'ugc' && card.bvid ? { target: { bvid: card.bvid, part: 1 } } : {}) })) };
   }
 }

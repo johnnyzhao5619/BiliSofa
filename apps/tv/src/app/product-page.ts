@@ -3,6 +3,7 @@ import { videoInteractions } from './video-interactions.ts';
 import type { VideoInteractionAccess } from '../../../../packages/contracts/src/video-interactions-dto.ts';
 import {productCast} from './product-cast.ts';
 import {productNas,type NasMemory} from './product-nas.ts';
+import { pinPage, type Family } from './pin.ts';
 import {productFollowing,type FollowingMemory} from './product-following.ts';
 import {productSearch,type SearchMemory} from './product-search.ts';
 import {productLibrary,type LibraryMemory} from './product-library.ts';
@@ -18,7 +19,7 @@ import type { AccountWorkspace } from './account-workspace.ts';
 import type { AppDiagnostics } from './app-diagnostics.ts';
 import type { ResourceOwner } from './resource-owner.ts';
 import type { TvShell } from './tv-shell.ts';
-import { productButton } from './product-frame.ts';
+import { frameBack, productButton } from './product-frame.ts';
 import { DomainError } from '../../../../packages/contracts/src/index.ts';
 import { clockTime } from '../ui/content-card.ts';
 import { beginResume, takeResume } from './resume-memory.ts';
@@ -45,8 +46,11 @@ export interface ProductMemory {
     catalog?:FollowingMemory;
     /** Device-wide: a NAS belongs to the home, not to one account. */
     nas?:NasMemory;
+    /** ADR-129: where the viewer is behind the PIN; gone as soon as they leave. */
+    vault?:NasMemory;
 }
 interface Services {
+    family: Family;
     profile: ProfileStore;
     queue: QueueStore;
     history: SearchHistoryStore;
@@ -64,7 +68,7 @@ interface Services {
 }
 /** Product destination composition; individual legacy readers retain their owners. */
 export function productPage(owner: ResourceOwner, shell: TvShell, route: PageRoute, memory: ProductMemory, dependencies: Services): HTMLElement {
-    const { profile, queue, history, feedback, diagnostics, workspace, unavailable, vod } = dependencies, state = workspace.state;
+    const { family, profile, queue, history, feedback, diagnostics, workspace, unavailable, vod } = dependencies, state = workspace.state;
     const identity = state?.kind === 'active' ? state.account.id : 'guest';
     const section = document.createElement('section'), title = document.createElement('h1');
     section.append(title);
@@ -124,7 +128,8 @@ export function productPage(owner: ResourceOwner, shell: TvShell, route: PageRou
         return; if(!vod){feedback.textContent=typeof unavailable==='string'?unavailable:'当前平台缺少可用播放器';return;} shell.openModal('product-season', child => productSeason(child, shell, profile, diagnostics, feedback, vod.caps, () => vod.openPgc(card.seasonId), source => createGuestProbePlayer(source.url), state?.kind === 'active' ? pgcFollows(child, workspace) : undefined), 'season-play'); return; };
     if(route.page==='following'||route.page==='catalog'){const page=route.page;return productFollowing(owner,shell,page,memory[page]??={tab:page==='following'?'updates':'hot',pages:{},anchors:{}},{workspace,openSeason,play:target=>{const saved=profile.readPart(target.bvid,target.part);playTarget(target,saved.kind==='ok'&&saved.value?saved.value.timeMs:0);},openSearch:type=>{memory.discovery??={type,pages:{}};memory.discovery.type=type;void shell.navigateTop({page:'search'});},...({openVideo:(card:PopularCard,part:number)=>openVideoDetail(owner,shell,services,card,{part}),videoCard:(card:PopularCard,part:number)=>cardActions(card,part)}),...({openCatalog:(tab:'bangumi'|'drama')=>{const catalog=memory.catalog??={tab,pages:{},anchors:{}};catalog.tab=tab;void shell.navigateTop({page:'catalog'});}})});}
     if(route.page==='search')return productSearch(owner,shell,memory.discovery??=( {type:'all',pages:{}}),{history,profile,queue,feedback,play,openSeason,...({openVideo:(card:PopularCard)=>openVideoDetail(owner,shell,services,card),videoCard:(card:PopularCard)=>cardActions(card),openUp:(up:{mid:string;name:string;fans:number;videos:number})=>{if(!owner.signal.aborted)openUpPage(shell,services,up);}})});
-    if (route.page === 'nas') {const local=profile.read();return productNas(owner,shell,memory.nas??={path:[]},{feedback,diagnostics,jumpSeconds:local.kind==='ok'?local.value.preferences.jumpSeconds:10,playable:!!vod});}
+    if (route.page === 'private' && !family.store.open) { const view = pinPage(family); frameBack.set(view, () => { void shell.navigateTop({ page: 'nas' }); return true; }); return view; }
+    if (route.page === 'nas' || route.page === 'private') {const local=profile.read();return productNas(owner,shell,route.page==='nas'?memory.nas??={path:[]}:memory.vault??={path:[],secret:{}},{family,feedback,diagnostics,jumpSeconds:local.kind==='ok'?local.value.preferences.jumpSeconds:10,playable:!!vod});}
     // Every other destination returned above; 投屏 is the last one here.
     if (route.page === 'cast') {const local=profile.read();return productCast(owner,shell,feedback,local.kind==='ok'?local.value.preferences.jumpSeconds:10,diagnostics);}
     return section;

@@ -1,5 +1,6 @@
 import type { AccountSummary } from '../../../../packages/contracts/src/private-account.ts';
 import type { TvShell } from './tv-shell.ts';
+import { sofa } from '../ui/kids-art.ts';
 import { productButton } from './product-frame.ts';
 
 const LAST_KEY = 'bilisofa.last-profile.v1', GUEST_KEY = 'bilisofa.launch-guest.v1';
@@ -18,6 +19,8 @@ export interface LaunchChooser {
   use(id?: string): Promise<boolean>;
   /** Opens the account page for a QR sign-in. */
   addAccount(): void;
+  /** Children are somebody who watches, too (ADR-129). `ticked`: something was chosen for them; before that a grown-up chooses, with the favourites of `account`. */
+  kids: { ticked: boolean; enter(account?: string): void };
 }
 /** Cold-start “谁在观看？” (ADR-099), modelled on TV clients' profile pickers: one card per saved
  * account (ready for more slots), 游客浏览 and 添加账号. With no saved account a one-time welcome
@@ -49,9 +52,10 @@ export async function openLaunchChooser(shell: TvShell, chooser: LaunchChooser, 
       if (active) { rememberProfile(account.id); close(); return; }
       status.textContent = `${account.name} 的登录已失效，请选“添加账号”重新扫码，或先以游客浏览`;
     }));
+    const { kids } = chooser, child = card('launch-kids', '儿童模式', kids.ticked ? '只看勾选好的' : '先选孩子能看的', () => kids.enter(initial?.id)); child.querySelector('.tv-launch-avatar')!.replaceChildren(sofa()); child.classList.add('tv-launch-kids');
     const guest = card('launch-guest', '游客浏览', '公开内容与本机队列', () => { if (!accounts.length) write(GUEST_KEY, '1'); close(); }, GUEST_ICON);
     const add = card('launch-add', accounts.length ? '添加账号' : '扫码登录', '用哔哩哔哩 App 扫码', () => { close(); chooser.addAccount(); }, ADD_ICON);
-    const all = [...cards, guest, add];
+    const all = [...cards, child, guest, add];
     all.forEach((b, i) => { b.dataset.left = all[i - 1]?.dataset.focusId ?? b.dataset.focusId; b.dataset.right = all[i + 1]?.dataset.focusId ?? b.dataset.focusId; b.dataset.up = b.dataset.down = b.dataset.focusId; });
     row.append(...all); panel.append(brand, eyebrow, heading, lead, row, status);
     panel.dataset.initialFocusId = initial ? 'launch-account-' + initial.id : 'launch-add';

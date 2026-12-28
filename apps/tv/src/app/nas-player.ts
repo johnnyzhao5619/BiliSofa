@@ -19,7 +19,8 @@ import { usb } from '../platform/usb.ts';
 import { findSubtitles, loadSubtitle } from '../platform/online-subtitles.ts';
 import { createNasPlayer } from '../platform/samsung.ts';
 import { clockTime } from '../ui/content-card.ts';
-import { setDisabled, setText } from '../ui/dom-write.ts';
+import { setDisabled, setHidden, setText } from '../ui/dom-write.ts';
+import { tell } from '../ui/kids-art.ts';
 import { SubtitleView } from '../ui/subtitle-view.ts';
 import type { AppDiagnostics } from './app-diagnostics.ts';
 import { ICONS, openPlayerSettings, PlayerPresentation, setIcon, setLabel } from './player-presentation.ts';
@@ -27,6 +28,7 @@ import { productButton } from './product-frame.ts';
 import { openRatePicker } from './rate-picker.ts';
 import type { TvShell } from './tv-shell.ts';
 import { VodControls } from './vod-controls.ts';
+import { nowWatching } from './watching.ts';
 /** What plays before and after the current file: a folder in order, or random picks. */
 export interface NasRun {
   readonly label: string;
@@ -37,7 +39,8 @@ export interface NasRun {
   readonly list?: { readonly folder: string; readonly videos: readonly NasVideo[]; at(): number; choose(index: number): NasVideo };
 }
 /** `from`: where the first video starts, when the viewer already chose; later ones follow the setting. */
-export interface NasPlayerServices { from?: number | undefined; store: NasStore; device: NasServer; diagnostics: AppDiagnostics; jumpSeconds: number; closed?(): void; }
+/** `above`: what a media server's folder lies in. `quiet`: no title goes to the subtitle service, for private folders and for children (ADR-129). */
+export interface NasPlayerServices { from?: number | undefined; store: NasStore; device: NasServer; above?: string[] | undefined; quiet?: boolean; diagnostics: AppDiagnostics; jumpSeconds: number; closed?(): void; }
 const AUTO_SEEK_MS = 1200, SKIP_MS = 4000, MAX_SKIPS = 3;
 const AUDIO_ICON = 'M11 5 6 9H2v6h4l5 4zM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12';
 const LIST_ICON = 'M4 6h.01M8 6h12M4 12h.01M8 12h12M4 18h.01M8 18h12', SIZES: readonly CaptionSize[] = ['small', 'medium', 'large'], SIZE_NAMES = { small: '小', medium: '中', large: '大' }, SIZE_SCALE = { small: 0.8, medium: 1, large: 1.3 };
@@ -73,7 +76,7 @@ function sameTrack<T extends { language: string; name?: string }>(tracks: readon
 export function subtitleText(raw: string): string { return raw.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>|\{\\[^}]*\}/g, '').trim().slice(0, 500); }
 export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, services: NasPlayerServices): void {
   shell.openModal('nas-player', owner => {
-    const { store, diagnostics } = services;
+    const { store, diagnostics } = services, { kids } = store, quietly = kids || !!services.quiet;
     const panel = document.createElement('section'), title = document.createElement('h2'), timeline = document.createElement('p'), status = document.createElement('p'), controls = document.createElement('div'), content = document.createElement('div'), caption = document.createElement('p');
     panel.className = 'media-panel vod-panel'; timeline.setAttribute('role', 'timer'); status.setAttribute('role', 'status'); caption.className = 'nas-caption'; caption.hidden = true;
     let video = first, session: MediaSession | undefined, backend: AvplayBackend | undefined;
@@ -130,7 +133,7 @@ export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, serv
         update(); if (failed && !skipping) layer.reveal('nas-restart');
       }, 13000, seen => {
         if (seen.timeMs > 0) { reached = seen.timeMs; begun ||= seen.reason === 'tick'; } if (seen.durationMs) known = seen.durationMs; if (seen.timeMs > 5000) skips = 0;
-        if (run.resume && seen.durationMs && (seen.reason !== 'tick' || Math.abs(seen.timeMs - savedAt) >= 10000)) { savedAt = seen.timeMs; store.observe(next, seen.timeMs, seen.durationMs, run.list?.folder ?? '', services.device); }
+        if (run.resume && seen.durationMs && (seen.reason !== 'tick' || Math.abs(seen.timeMs - savedAt) >= 10000)) { savedAt = seen.timeMs; store.observe(next, seen.timeMs, seen.durationMs, run.list?.folder ?? '', services.device, services.above); }
       });
       session = current; busy = false; held = paused; current.start(at, paused, rateNow); update();
     }
@@ -143,12 +146,14 @@ export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, serv
     function goOn(): void { const was = cut; if (!was || away || busy || terminal || owner.signal.aborted) return; void open(video, reached, was.paused); kept = was.shift; }
     async function go(direction: 1 | -1, byItself = false): Promise<void> {
       if (busy || blocked || owner.signal.aborted) return;
+      if (kids && store.kidsLeft() <= 0) { void shell.restart(); return; } // the time was up, only this video was still to end
       busy = true; clearTimeout(skipTimer); update();
       let next: NasVideo | undefined, failed = false;
       try { next = await run.step(direction); } catch { failed = true; }
       if (owner.signal.aborted) return;
       busy = false;
       if (next) { if (!byItself) skips = 0; await open(next); return; }
+      if (byItself && !failed && kids) { void shell.closeOwnedBranch(owner); return; }
       const text = failed ? `暂时读不到 ${place()}，请稍后再试` : direction < 0 ? '前面没有视频了' : '后面没有视频了';
       if (byItself) terminal = failed ? text : '已全部播完'; else note = text;
       update(); goOn();
@@ -174,7 +179,7 @@ export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, serv
       if (!tracks.length && !more.length && (type === 'AUDIO' || !fileRead)) { note = type === 'TEXT' ? READING : hidden ? '这个视频的声音是 DTS/TrueHD，电视放不出来' : '没有读到可切换的音轨'; update(); return; }
       shell.openModal('nas-tracks', child => {
         const node = document.createElement('section'), heading = document.createElement('h2'), grid = document.createElement('div'); node.className = 'vod-picker'; grid.className = 'vod-grid'; heading.textContent = type === 'TEXT' ? '字幕' : '音轨';
-        const others = document.createElement('p'); others.textContent = type === 'AUDIO' ? `另有 ${hidden} 条音轨，电视不支持` : [hidden ? `${tracks.length || more.length ? '另' : ''}有 ${hidden} 条字幕的格式不支持` : tracks.length || more.length ? '' : '这个视频没有内嵌字幕', '在线字幕来自迅雷字幕库，查找时会把片名发给它'].filter(Boolean).join('。'); others.hidden = type === 'AUDIO' && !hidden;
+        const others = document.createElement('p'); others.textContent = type === 'AUDIO' ? `另有 ${hidden} 条音轨，电视不支持` : [hidden ? `${tracks.length || more.length ? '另' : ''}有 ${hidden} 条字幕的格式不支持` : tracks.length || more.length ? '' : '这个视频没有内嵌字幕', quietly ? '' : '在线字幕来自迅雷字幕库，查找时会把片名发给它'].filter(Boolean).join('。'); others.hidden = type === 'AUDIO' && !hidden;
         const choose = (track: NamedTrack | undefined) => () => {
           const result = track ? backend?.selectTrack(type, track.index) ?? 'failed' : 'accepted';
           if (track && result === 'accepted') wantedTracks[type] = { language: track.language, name: track.name ?? '', position: tracks.indexOf(track) };
@@ -193,7 +198,7 @@ export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, serv
               retime(step); draw(); return true;
             } });
           }
-          buttons.push(productButton('nas-online', '在线查找字幕', () => { void shell.back().then(() => { if (!owner.signal.aborted) findOnline(); }); }), automaticFind); }
+          if (!quietly) buttons.push(productButton('nas-online', '在线查找字幕', () => { void shell.back().then(() => { if (!owner.signal.aborted) findOnline(); }); }), automaticFind); }
         const back = productButton('nas-tracks-back', '返回', () => { void shell.back(); });
         node.dataset.initialFocusId = (buttons.find(b => b.getAttribute('aria-pressed') === 'true') ?? buttons[0]!).dataset.focusId!;
         grid.append(...buttons); node.append(heading, others, grid, back); return node;
@@ -219,7 +224,7 @@ export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, serv
     }
     /** The one chosen for this video before; else, only for a video without any subtitles, a sure match. */
     async function usualOnline(): Promise<void> {
-      const { signal } = texts, current = video, choice = choices, kept = store.subtitle(current); if (!subtitles) return;
+      const { signal } = texts, current = video, choice = choices, kept = store.subtitle(current); if (!subtitles || quietly) return;
       if (kept) { await useOnline(kept, '', kept.shiftMs); return; } if (!store.view().online || named('TEXT').tracks.length || ownTracks().length) return;
       const best = (await findSubtitles(current.title, length() || current.durationMs, signal)).find(f => f.sure); if (best && !signal.aborted && choice === choices) await useOnline(best, '已自动加载在线字幕，对不上可在“字幕”里换');
     }
@@ -262,10 +267,13 @@ export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, serv
     const captionSize = () => { const now = store.view().caption; caption.dataset.size = now; setText(size, `字幕大小：${SIZE_NAMES[now]}`); }; captionSize();
     const auto = button('nas-automatic', '自动播放下一个：开', () => { automatic = !automatic; if (!automatic) clearTimeout(skipTimer); update(); });
     content.append(title, timeline, status, controls); const wake = productButton('nas-show-controls', '显示播放控制', () => {}); wake.className = 'vod-wake'; wake.hidden = true; panel.append(content, view.node, caption, wake);
+    /** Children get a picture of what happens now, and only the keys that need no words. */
+    const mood = document.createElement('p'); let felt: 'busy' | 'sorry' | '' = ''; if (kids) panel.append(mood);
     const presentation: PlayerPresentation = new PlayerPresentation(owner, panel, title, timeline, status, controls, ['nas-previous', 'nas-toggle', 'nas-next', 'nas-playlist', 'nas-audio', 'nas-subtitles', 'nas-restart'],
       { preview: move, confirm: commit, target: () => preview.targetMs, stepMs }, undefined,
       { openSettings: buttons => openPlayerSettings(shell, buttons), iconOnly: ['nas-previous', 'nas-toggle', 'nas-next'], icons: { 'nas-previous': ICONS.previous, 'nas-toggle': ICONS.pause, 'nas-next': ICONS.next, 'nas-playlist': LIST_ICON, 'nas-audio': AUDIO_ICON, 'nas-subtitles': ICONS.subtitles, 'nas-restart': ICONS.restart } });
     const layer = new VodControls(owner, panel, content, wake, () => preview.targetMs === undefined && !presentation.moreOpen && ready(), { toggle: () => { if (!ready()) return false; toggle.click(); return true; }, seek: direction => move(direction * stepMs()) });
+    const spare = panel.querySelector<HTMLElement>(`[data-focus-id=${kids ? 'player-timeline' : 'player-more'}]`); if (kids) for (const b of controls.querySelectorAll<HTMLElement>('button')) if (![previous, toggle, following, again].includes(b as HTMLButtonElement)) setHidden(b, true);
     let wanted: HTMLButtonElement | undefined = toggle, parked = panel.querySelector<HTMLElement>('[data-focus-id=player-timeline]');
     shell.modalInput(owner, {
       back() { if (preview.targetMs !== undefined) { disarm(); preview.cancel(); update(); return true; } return presentation.back() || layer.back(); },
@@ -283,6 +291,7 @@ export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, serv
       // DTS and TrueHD are the usual reason for a picture without sound: say it once the file tells its tracks.
       if (available && playing && !tracksRead && (s?.timeMs ?? 0) > 1500) { tracksRead = true; if (fill) backend?.setFill(true); void readTracks(video); }
       if (feed && s && !s.seeking && !busy && ['playing', 'paused'].includes(s.state)) view.show(feed.script, feed.at(Math.max(0, clock.frame({ source: video.url, timeMs: s.timeMs, durationMs: length(), playing, seeking: false, buffering: !!s.buffering, rate: s.acceptedRate ?? 1 }, performance.now()) - shift)), { aspect: file?.aspect ?? 0, fill, scale: SIZE_SCALE[store.view().caption] }); else view.clear();
+      const feels = !kids ? '' : terminal ? 'sorry' : busy || !s || ['loading', 'preparing', 'ready', 'closing'].includes(s.state) || s.buffering ? 'busy' : ''; if (feels !== felt) tell(mood, felt = feels);
       setText(title, video.title);
       setText(status, [terminal || (busy || !s || ['loading', 'preparing', 'ready', 'closing'].includes(s.state) ? '正在打开视频' : s.seeking ? '正在跳转' : s.buffering ? '正在缓冲' : ''), terminal ? '' : silent, note].filter(Boolean).join(' · '));
       for (const b of [previous, following]) setDisabled(b, busy || blocked);
@@ -296,12 +305,12 @@ export function openNasPlayer(shell: TvShell, first: NasVideo, run: NasRun, serv
       const active = document.activeElement as HTMLButtonElement | null; if (panel.inert) return;
       if (wanted && active === parked && !wanted.disabled) { const back = wanted; wanted = undefined; back.focus(); return; }
       if (active && active !== document.body && !(panel.contains(active) && (active.disabled || !!active.closest('[hidden]')))) return;
-      wanted ??= active && controls.contains(active) ? active : toggle; parked = [toggle, ...(failed ? [again] : []), following, again].find(b => !b.disabled) ?? panel.querySelector<HTMLElement>('[data-focus-id=player-more]'); parked?.focus();
+      wanted ??= active && controls.contains(active) ? active : toggle; parked = [toggle, ...(failed ? [again] : []), following, again].find(b => !b.disabled) ?? spare; parked?.focus();
     }
     document.body.classList.add('playing-media'); owner.add('nas-style', () => { document.body.classList.remove('playing-media'); services.closed?.(); });
     const stop = () => { void session?.close(); }; owner.signal.addEventListener('abort', stop, { once: true });
     owner.add('nas-session', async () => { owner.signal.removeEventListener('abort', stop); if (session && !(await session.close()).closed) throw new DomainError('unknown'); });
-    const mine = onScreen.player = { leave, back }; owner.add('nas-screen', () => { if (onScreen.player === mine) delete onScreen.player; arrive(); onScreen.closed?.(); }); owner.add('nas-timers', quiet); const timer = setInterval(update, 200); owner.add('nas-update', () => clearInterval(timer));
+    const mine = onScreen.player = { leave, back }; owner.add('nas-screen', () => { if (onScreen.player === mine) delete onScreen.player; arrive(); onScreen.closed?.(); }); owner.add('nas-watching', nowWatching({ playing: () => media()?.state === 'playing', left: () => terminal ? 0 : Math.max(0, length() - position()) })); owner.add('nas-timers', quiet); const timer = setInterval(update, 200); owner.add('nas-update', () => clearInterval(timer));
     diagnostics.add('media', 'started'); panel.dataset.initialFocusId = 'nas-toggle'; reached = services.from ?? resumeAt(); void open(first, services.from); return panel;
   });
 }

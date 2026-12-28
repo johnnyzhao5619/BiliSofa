@@ -82,6 +82,8 @@ export class TvShell {
     this.poisoned = true; void this.pageOwner?.close(); this.message('请重新打开应用');
   }
   async start(): Promise<void> { this.assertUsable(); await this.render(); }
+  /** Everything on the screen goes, a playing video too, and the first page comes anew (ADR-129). */
+  async restart(): Promise<void> { this.assertUsable(); await this.drainModals(); if (this.disposed || this.hidden || this.poisoned) return; this.navigation.resetForAccountChange(); await this.render(); }
   async navigate(route: PageRoute, replace = false): Promise<void> {
     this.assertUsable();
     if (replace) this.navigation.replace(route); else this.navigation.push(route, this.anchor());
