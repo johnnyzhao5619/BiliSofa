@@ -37,8 +37,8 @@ function button(id: string, label: string, action: () => void): HTMLButtonElemen
 const failure = playbackFailureText;
 /** A hidden-layer or media-key seek gesture commits once after the remote is idle (ADR-088). */
 const AUTO_SEEK_MS = 1200;
-/** Kids mode (ADR-129): what comes after the last part, and a check of the time left before anything new starts. `once`: only this part, the next one is drawn by lot. */
-export interface KidsPlayback { once?: true; next(): void; goOn(run: () => void): void }
+/** Kids mode (ADR-129): what comes after the last part, and a check of the time left before anything new starts. `previous`: the video before this one, if there was one. `once`: only this part, the next one is drawn by lot. */
+export interface KidsPlayback { once?: true; next(): void; previous?(): void; goOn(run: () => void): void }
 /** What children can press: nothing that needs words, shows other people's or writes to the account. */
 const KIDS_KEYS = ['vod-previous', 'vod-toggle', 'vod-next', 'vod-replay', 'player-timeline'];
 /** Whole VOD workspace: one focus owner, public catalogs, actual media ticks,
@@ -51,11 +51,20 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
   const title = document.createElement('h2'), timeline = document.createElement('p'), status = document.createElement('p'), controls = document.createElement('div'), resume = document.createElement('div');
   timeline.setAttribute('role', 'timer'); status.setAttribute('role', 'status'); status.textContent = '正在读取视频详情和可用轨道'; title.textContent = '视频播放';
   let access: VodAccess | undefined, catalog: VodReadResult | undefined, choice: VodChoice | undefined, player: VodPlayback | undefined;
-  let defaultFocusPending=true;
+  let defaultFocusPending=true,wasStuck=false;
   let playlist: VodItem[] = [], sequence = 'parts', busy = true, started = false, epoch = 0, continuous = queueNavigation?.continuous??(profile.readContinuous?.() ?? true), repeat: RepeatMode = 'off', terminal = '', advice = '', note = '', reconnects = 0, reconnectAt = -Infinity;
   const settings = profile.read(), jump = settings.kind === 'ok' ? settings.value.preferences.jumpSeconds : 10;
   const preview = new SeekPreview(() => player?.snapshot().media?.durationMs ?? 0, () => player?.snapshot().media?.timeMs ?? 0);
-  const opening = Promise.resolve().then(open).then(value => { access = value; return value; }); void opening.catch(() => {});
+  let opening = Promise.resolve().then(open).then(value => access = value); void opening.catch(() => {});
+  /** An access that can still read: one that timed out, was cut off or never opened is replaced (ADR-110), and with `fresh` any, as if the player were opened anew. */
+  function renew(fresh = false): Promise<VodAccess> {
+    if (!fresh && access && access.usable?.() !== false) return opening;
+    const stale = access; access = undefined;
+    opening = Promise.resolve(stale?.close()).catch(() => {}).then(() => { owner.assertOpen(); return open(); }).then(value => access = value); void opening.catch(() => {});
+    return opening;
+  }
+  /** Playback failed and everything is released: 播放 tries again, and the other videos can be reached. */
+  const stuck = () => !busy && !!terminal && terminal !== '播放结束' && player?.snapshot().restartRequired !== true;
   owner.add('vod-access', async () => { try { await opening; } catch { return; } await access!.close(); });
   const abortPlayer = () => { void player?.close().catch(() => {}); };
   owner.signal.addEventListener('abort', abortPlayer, { once: true });
@@ -64,7 +73,7 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
   const overlays = new VodOverlays(owner, shell, panel, () => ({ ...(access ? { access } : {}), ...(catalog ? { catalog } : {}), ...(player?.snapshot().media ? { media: player.snapshot().media! } : {}) }), !!kids);
   const back = button('vod-back', '返回原卡', () => { void shell.closeOwnedModal(owner); });
   back.hidden=true;
-  const toggle = button('vod-toggle', '暂停 / 继续', () => { advice = note = ''; player?.toggle(); });
+  const toggle = button('vod-toggle', '暂停 / 继续', () => { if (stuck()) { if (kids) kids.goOn(retry); else retry(); return; } advice = note = ''; player?.toggle(); });
   const earlier = button('vod-earlier', `预览后退 ${jump} 秒`, () => { preview.move(-jump * 1000); update(); });
   earlier.hidden=true;
   const later = button('vod-later', `预览前进 ${jump} 秒`, () => { preview.move(jump * 1000); update(); });
@@ -105,11 +114,11 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
       await withResume(item, position => restart(segment.items, segment.index, 'collection', position));
     }, entries.findIndex(e => e.item?.bvid === player?.snapshot().item.bvid && e.item?.part === player?.snapshot().item.part));
   });
-  const previous = button('vod-previous', '上一P', () => { const s = player?.snapshot(); if (s && s.index > 0) void withResume(playlist[s.index - 1]!, position => select(s.index - 1, position)); });
+  const previous = button('vod-previous', '上一P', () => { const s = player?.snapshot(); if (kids && (kids.once || !s?.index)) { if (kids.previous) kids.goOn(kids.previous); return; } if (s && s.index > 0) void withResume(playlist[s.index - 1]!, position => select(s.index - 1, position)); });
   previous.hidden = !!queueNavigation;
   const danmaku = button('vod-overlay-dm', '弹幕', () => { overlays?.toggleDanmaku(); update(); });
   danmaku.hidden = !overlays;
-  const next = button('vod-next', '下一P', () => { if(kids){const s=player?.snapshot();if(s)kids.goOn(()=>{if(!kids.once&&s.index+1<s.length)void select(s.index+1);else kids.next();});return;}if(queueNavigation){queueNavigation.next?.(continuous);return;}const s = player?.snapshot(); if (s) { const i = s.index + 1 < s.length ? s.index + 1 : 0; void withResume(playlist[i]!, position => select(i, position)); } });
+  const next = button('vod-next', '下一P', () => { if(kids){const s=player?.snapshot();kids.goOn(()=>{if(!kids.once&&s&&s.index+1<s.length)void select(s.index+1);else kids.next();});return;}if(queueNavigation){queueNavigation.next?.(continuous);return;}const s = player?.snapshot(); if (s) { const i = s.index + 1 < s.length ? s.index + 1 : 0; void withResume(playlist[i]!, position => select(i, position)); } });
   // The workspace chains the next item itself after a countdown (ADR-090), so the player never sequences.
   const continuousButton = button('vod-continuous', '连播：关闭', () => { continuous = !continuous; if (!queueNavigation && profile.rememberContinuous?.(continuous) !== 'saved') feedback.textContent = '连播设置本次已生效，可能未保存；下次播放时请再确认'; if (!continuous) clearNextUp(); player?.mode(false, repeat); update(); });
   const repeatButton = button('vod-repeat', '循环：关闭', () => { repeat = repeat === 'off' ? 'one' : repeat === 'one' ? queueNavigation?'off':'all' : 'off'; player?.mode(false, repeat); update(); });
@@ -141,6 +150,7 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
       // Stop leaves like Back-to-exit (ADR-088 D2); other keys act on the playing item even under a panel.
       if (command === 'stop') { void shell.closeOwnedBranch(owner); return true; }
       if (command === 'forward' || command === 'rewind') { if (!panel.inert && directSeek(command === 'forward' ? 1 : -1)) controlLayer?.reveal('player-timeline'); return true; }
+      if (stuck() && command !== 'pause') { toggle.click(); return true; }
       const state = player?.snapshot().media?.state;
       if (toggle.disabled || !player || command === 'play' && state !== 'paused' || command === 'pause' && state !== 'playing') return true;
       advice = note = ''; player.toggle(); if (state === 'playing') controlLayer?.reveal(); update(); return true;
@@ -151,9 +161,10 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
   function update(): void {
     if (owner.signal.aborted) return;
     const s = player?.snapshot(), media = s?.media, available = !busy && !s?.moving && !s?.stopped && !!media && !media.seeking && ['playing', 'paused'].includes(media.state);
+    const broken = stuck(); if (broken !== wasStuck) { wasStuck = broken; if (broken) defaultFocusPending = true; }
     const preparing = !!media && !s?.stopped && ['idle', 'preparing', 'ready'].includes(media.state);
     // P1-2b (ADR-113 #5): this runs every 200 ms; each control is written only when its value changes.
-    for (const control of [toggle, tracks, overlaySettings, comments]) setDisabled(control, !available);
+    setDisabled(toggle, !available && !broken); for (const control of [tracks, overlaySettings, comments]) setDisabled(control, !available);
     setDisabled(earlier, !available || !media?.durationMs); setDisabled(later, !available || !media?.durationMs);
     setText(interactions,'收藏夹');setAttr(interactions,'title',access?.interactions?'读取当前账号实际状态，选择后预览确认':'请先在管理账号中使用已保存账号');
     if(actionCatalog!==(catalog?.catalog.id??'')){actionCatalog=catalog?.catalog.id??'';quickValues={};instant?.bind(actionCatalog);}
@@ -164,7 +175,7 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
     for(const [b,kind,label,on]of [[like,'like','点赞','已点赞'],[follow,'follow','关注UP','已关注UP'],[watch,'watch-later','稍后再看','已加入稍后再看']]as const){setDisabled(b,!available||!access?.interactions||!!instant?.busy&&!instant.snapshot);const value=instant?actionValue(instant.snapshot,kind):quickValues[kind];setAttr(b,'aria-busy',String(instant?.busy??false));setAttr(b,'aria-disabled',String(b.disabled||instant?.busy||false));setLabel(b,value===true?on:label);setAttr(b,'aria-pressed',typeof value==='boolean'?String(value):undefined);}
     setDisabled(collection, !available || !catalog?.detail.collection?.entries.length);
     setDisabled(parts, !available || (catalog?.detail.parts.length ?? 0) < 2);
-    setDisabled(next, !available || !kids && (queueNavigation?!queueNavigation.next:!s || s.index + 1 >= s.length && repeat !== 'all'));
+    setDisabled(next, !available && !broken || !kids && (queueNavigation?!queueNavigation.next:!s || s.index + 1 >= s.length && repeat !== 'all'));
     setDisabled(rate, !available || media?.state !== 'playing' || !caps.rates.includes(2));
     for (const b of [commit, cancel]) setDisabled(b, !available || preview.targetMs === undefined);
     for (const b of [continuousButton, repeatButton]) setDisabled(b, !started || busy || s?.restartRequired === true);
@@ -185,13 +196,13 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
     for (const b of [commit, cancel]) setHidden(b, preview.targetMs===undefined);
     if (kids) { const feels = terminal && terminal !== '播放结束' ? 'sorry' : busy || s?.moving || media?.state === 'loading' || preparing || media?.buffering ? 'busy' : ''; if (feels !== felt) tell(mood, felt = feels); kidsKeys(); }
     presentation?.update(media?.timeMs??0,media?.durationMs??0,!!available,episodeMode?'番剧影视':catalog?.detail.owner??'');
-    if(defaultFocusPending&&available&&!panel.inert){defaultFocusPending=false;const active=document.activeElement as HTMLElement|null;if(active===document.body||active===wake||active?.dataset.focusId==='player-timeline'||active===toggle)toggle.focus();}
+    if(defaultFocusPending&&(available||broken)&&!panel.inert){defaultFocusPending=false;const active=document.activeElement as HTMLElement|null;if(active===document.body||active===wake||active?.dataset.focusId==='player-timeline'||active===toggle)toggle.focus();}
     setDisabled(hide, !available);
     {
       const playing = media?.state === 'playing', on = !!overlays?.danmakuEnabled();
       setLabel(toggle, playing ? '暂停' : '播放'); setIcon(toggle, playing ? ICONS.pause : ICONS.play);
       setLabel(danmaku, on ? '弹幕 开' : '弹幕 关'); setAttr(danmaku, 'aria-pressed', String(on));
-      setDisabled(previous, !available || !s || s.index === 0);
+      setDisabled(previous, !available && !broken || !(kids?.once ? 0 : s?.index) && !kids?.previous);
     }
     // R24: a pending account read or the 从头播放 offer only holds off the idle timer; forcing the row back would swallow Back.
     controlLayer?.update(media?.state === 'playing' && !instant?.busy && !startOver, !started || busy || !!terminal || !!s?.moving || !!media?.seeking || !!media?.buffering || media?.state === 'loading' || media?.state === 'error' || media?.state === 'closed' || !!presentation?.moreOpen || preview.targetMs!==undefined);
@@ -221,9 +232,21 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
   }
   async function select(index: number, position = 0): Promise<void> {
     if (!player || busy || owner.signal.aborted) return;
-    clearNextUp(); busy = true; terminal = advice = note = ''; preview.cancel(); update();
+    const broken = stuck(); clearNextUp(); busy = true; terminal = advice = note = ''; preview.cancel(); update();
+    if (broken) return again(index, position, true);
     try { await player.select(index, position); } catch (error) { if (!owner.signal.aborted) terminal = failure(error); }
     finally { busy = false; update(); }
+  }
+  function stopped(error: unknown): void { if (!owner.signal.aborted) { busy = false; terminal = failure(error); update(); } }
+  /** Once more with a fresh source read. */
+  async function again(index: number, position: number, fresh = false): Promise<void> {
+    const ticket = epoch; catalog = undefined;
+    try { await renew(fresh); if (ticket === epoch) await restart(playlist, index, sequence, position); } catch (error) { stopped(error); }
+  }
+  /** 播放 after a failure goes on where it stopped; when not even the video's details came, it starts over. */
+  function retry(): void {
+    const s = player?.snapshot(); if (s) { void select(s.index, Math.round(s.media?.resumeMs ?? 0)); return; }
+    busy = true; terminal = ''; update(); void load(renew(true));
   }
   async function restart(items: VodItem[], index: number, kind: string, position = 0): Promise<void> {
     if (owner.signal.aborted) return;
@@ -255,13 +278,9 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
     // The failed media may already have reset its clock; resumeMs is this item's last observed (or requested) position.
     const now = performance.now(), plan = reconnectPlan(reason, closed, reconnects, reconnectAt, now, s.media?.resumeMs ?? 0); if (!plan) return false;
     reconnects = plan.attempt; reconnectAt = now; catalog = undefined;
-    const items = playlist, index = s.index, kind = sequence, ticket = epoch;
+    const { index } = s, ticket = epoch;
     terminal = ''; advice = `网络波动，正在重新连接…（${plan.attempt}/${RECONNECT_LIMIT}）`; update(); diagnostics.add('media', 'reconnect_scheduled');
-    setTimeout(() => { if (!owner.signal.aborted && ticket === epoch) void (async () => {
-      // ADR-110: a timed-out or poisoned access is closed and replaced; a live one is reused for the fresh read.
-      if (access?.usable?.() === false) { const stale = access; access = undefined; await stale.close().catch(() => {}); try { access = await open(); } catch (error) { if (!owner.signal.aborted && ticket === epoch) { terminal = failure(error); update(); } return; } }
-      if (!owner.signal.aborted && ticket === epoch) await restart(items, index, kind, plan.resumeMs);
-    })().catch(error => { if (!owner.signal.aborted) { busy = false; terminal = failure(error); update(); } }); }, plan.delayMs);
+    setTimeout(() => { if (!owner.signal.aborted && ticket === epoch) void again(index, plan.resumeMs); }, plan.delayMs);
     return true;
   }
   function itemPicker(label: string, entries: VodCollectionEntry[], picked: (index: number, item: VodItem) => Promise<void>, current = -1): void {
@@ -341,8 +360,8 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
     if (document.hidden && s && media && media.timeMs > 0 && media.durationMs > media.timeMs) rememberResume({ bvid: s.item.bvid, part: s.item.part, title: catalog ? `${catalog.detail.title} · P${s.item.part}` : `P${s.item.part}`, timeMs: Math.floor(media.timeMs), durationMs: Math.floor(media.durationMs) });
     else forgetResume();
   });
-  void opening.then(async value => {
-    if (owner.signal.aborted) return;
+  async function load(ready: Promise<VodAccess>): Promise<void> { try {
+    const value = await ready; if (owner.signal.aborted) return;
     catalog = await value.read(query, owner.signal); if (owner.signal.aborted) return;
     defaultVodChoice(catalog, caps);
     const part = catalog.catalog.item;
@@ -354,7 +373,8 @@ export function vodWorkspace(owner: ResourceOwner, shell: TvShell, feedback: HTM
     // ADR-113: an explicit position (a card or the detail page) or the saved one; never a prompt.
     const at = initialPosition !== undefined ? (initialPosition < part.durationMs ? initialPosition : 0) : resumeAt(part);
     await restart(initial.items, initial.index, kind, at); offerStartOver(at);
-  }).catch(error => { if (!owner.signal.aborted) { busy = false; terminal = failure(error); update(); } });
+  } catch (error) { if (!owner.signal.aborted) diagnostics.mediaFailure({ phase: 'source', reason: error instanceof DomainError ? error.code : 'unknown' }); stopped(error); } }
+  void load(opening);
   panel.dataset.initialFocusId='vod-toggle';
   update(); return panel;
 }

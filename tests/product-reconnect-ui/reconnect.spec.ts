@@ -21,7 +21,9 @@ test('ADR-100 one network drop reopens the same item a little before where it st
 test('ADR-100 a third drop within two minutes stops with the normal message and no further reopen',async({page})=>{
  const errors=await start(page);const f=fixture(page);
  for(const n of [1,2]){await f.tick(5000);const opened=(await snapshot(page)).opened;await dropUntilReconnect(page,n);await expect.poll(async()=>(await snapshot(page)).opened,{timeout:9000}).toBeGreaterThan(opened);await expect.poll(async()=>(await snapshot(page)).state,{timeout:9000}).toBe('PLAYING');}
- const overlays=page.locator('#overlays');for(let i=0;i<6&&!(await overlays.getByText('网络连接中断，播放未完成').waitFor({state:'visible',timeout:1500}).then(()=>true,()=>false));i++){await f.fail();}
- await expect(overlays).toContainText('网络连接中断，播放未完成');const opened=(await snapshot(page)).opened;
- await page.waitForTimeout(4000);expect((await snapshot(page)).opened).toBe(opened);expect(errors).toEqual([]);
+ const overlays=page.locator('#overlays');for(let i=0;i<6&&!(await overlays.getByText('网络连接中断，按播放键重试').waitFor({state:'visible',timeout:1500}).then(()=>true,()=>false));i++){await f.fail();}
+ await expect(overlays).toContainText('网络连接中断，按播放键重试');const opened=(await snapshot(page)).opened;
+ await page.waitForTimeout(4000);expect((await snapshot(page)).opened).toBe(opened);
+ // ADR-129 item 14: the viewer tries again with play.
+ await expect(page.locator('[data-focus-id=vod-toggle]')).toBeFocused();await page.keyboard.press('Enter');await expect.poll(async()=>(await snapshot(page)).state,{timeout:9000}).toBe('PLAYING');expect(errors).toEqual([]);
 });

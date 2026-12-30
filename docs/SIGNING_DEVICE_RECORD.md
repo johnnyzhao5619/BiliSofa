@@ -4,6 +4,8 @@
 
 | 工件 | 当前结论 |
 | --- | --- |
+| 0.71.3 收藏夹列表接着读（测试包） | **已签名并升级安装/启动（平台确认，一次，不卸载、不清数据）**；未签名`87b2b953…41f2`，签名`f084c5d2…0c4b`（作者与分发证书与0.71.2相同，预检PASS）；比0.71.2只改`app.js`、`build.json`、`config.xml`；升级前后27个本机存储项都在；ADR-129；结果见[测试报告](TEST_REPORT.md) |
+| 0.71.2 收藏夹播放中断与失败后重试（测试包） | **已签名并升级安装/启动（平台确认，一次，不卸载、不清数据）**；未签名`0b611d5b…4968`，签名`f67a88cf…fd90`（作者与分发证书与0.71.1相同，预检PASS）；比0.71.1只改`app.js`、`build.json`、`config.xml`；升级前后27个本机存储项都在；ADR-129；结果见[测试报告](TEST_REPORT.md) |
 | 0.71.1 儿童模式改进（测试包） | **已签名并升级安装/启动（平台确认，一次，不卸载、不清数据）**；未签名`43af6824…c5ca`，签名`4dd76cb3…9d0d`（作者与分发证书与0.71.0相同，预检PASS）；比0.71.0只改`app.js`、`style.css`、`build.json`、`config.xml`；升级前后25个本机存储项都在；ADR-129；结果见[测试报告](TEST_REPORT.md) |
 | 0.71.0 儿童模式、私密文件夹（测试包） | **已签名并升级安装/启动（平台确认，一次，不卸载、不清数据）**；未签名`8609360e…6fd4`，签名`867aff2f…2c71`（作者与分发证书与0.70.2相同，预检PASS）；比0.70.2只改`app.js`、`style.css`、`build.json`、`config.xml`；升级前后17个本机存储项都在；ADR-129；结果见[测试报告](TEST_REPORT.md) |
 | 0.70.2 总长未知时先显示位置、分区不再被首页读取取消（测试包） | **已签名并升级安装/启动（平台确认，一次，不卸载、不清数据）**；未签名`91726b8f…f159`，签名`ebacdac7…85bf`（作者与分发证书与0.70.1相同，预检PASS）；比0.70.1只改`app.js`、`build.json`、`config.xml`；升级前后17个本机存储项都在；ADR-128；本机测试（0.70.2）：单元836/836；合成UI 154项：152通过、2跳过、0失败；新增两项修正前各4次全部失败，修正后分别重复100次、48次通过；时间（0.70.2）：从“继续观看”打开NAS影片，先显示2:27，约3秒后补上总长，没有0:00；离开再回来、暂停中快进、+20秒正确；分区（0.70.2）：四次重启应用，首页刚出现就打开分区（四个不同分区），都在约1秒内列出；返回后焦点仍在该分区，首页各栏继续加载；未要求登录；未测（0.70.2）：U盘（测试时没有插；0.70.1上播放中离开再回来通过） |
@@ -62,6 +64,6 @@
 | 0.38.0冻结 | 倍速USER PASS；关注invalid/点赞-403/互动慢/跳动缺图未通过；[用户事实](design/evidence/2026-10-22-direct/USER_ACCEPTANCE.md) |
 | 0.37.0及以前冻结 | 原最小通过组与失败保持；不覆盖原工件或把旧UI通过扩展为新设备通过 |
 
-当前安装为0.71.1。各版本均未卸载或清数据，未执行代理账号POST。已签名包、源码快照、证书及原始日志均在仓库外保护目录；公共回执仅含hash与平台结果。单一产品构建（ADR-107）输出`dist/bilisofa-app`；原生打包目录：`vod/`←`build/vod-failover`，`vod-api/`、`pgc-read/`←各自的`-failover`目录（0.63.0起与0.58.0逐字节相同，ADR-115），`overlay-read/`←`build/overlay-read-subtitle`，`pgc-follow/`←`build/pgc-follow-status`，公共与账号只读内核←`build/public-kernel`、`build/account-read-kernel`（ADR-108），完整对照见[工具说明](../tools/README.md)。本机只保留当前与上一版未签名包。
+当前安装为0.71.3。各版本均未卸载或清数据，未执行代理账号POST。已签名包、源码快照、证书及原始日志均在仓库外保护目录；公共回执仅含hash与平台结果。单一产品构建（ADR-107）输出`dist/bilisofa-app`；原生打包目录：`vod/`←`build/vod-failover`，`vod-api/`、`pgc-read/`←各自的`-failover`目录（0.63.0起与0.58.0逐字节相同，ADR-115），`overlay-read/`←`build/overlay-read-subtitle`，`pgc-follow/`←`build/pgc-follow-status`，公共与账号只读内核←`build/public-kernel`、`build/account-read-kernel`（ADR-108），完整对照见[工具说明](../tools/README.md)。本机只保留当前与上一版未签名包。
 
 [当前验收](CURRENT_DEVICE_TEST.md) · [0.38.0原记录](https://github.com/johnnyzhao5619/BiliSofa/blob/a709767e0fd4b6eef741bd3193bafa6348ca0ff8/docs/archive/2026-10-22-direct-038/SIGNING_DEVICE_RECORD.md)

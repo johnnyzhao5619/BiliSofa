@@ -14,11 +14,11 @@ const enter=(page:Page,pin=PIN)=>page.evaluate(digits=>{for(const d of digits)do
 const press=async(page:Page,...keys:string[])=>{for(const key of keys)await page.keyboard.press(key);};
 const hide=(page:Page,hidden:boolean)=>page.evaluate(value=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>value});document.dispatchEvent(new Event('visibilitychange'));},hidden);
 const leavePlayer=async(page:Page)=>{for(let i=0;i<3&&await page.locator('.tv-player').count();i++){await press(page,'Escape');await expect(page.locator('.tv-player:not(.vod-controls-hidden)')).toHaveCount(0);await page.waitForTimeout(500);}await expect(page.locator('.tv-player')).toHaveCount(0);};
+const VOD=readFileSync('tests/w04-media-ui/vod-api-fixture.js','utf8').replace('__PGC__','1').replace('__FALLBACK__','off').replace("_vod_import_cookies(){throw Error('guest fixture must remain anonymous');}","_vod_import_cookies(){return 1;}").replace('code:-101,data:{isLogin:false','code:0,data:{isLogin:true,mid:101');
 /** Signed in with one synthetic account, the NAS known. `store`: what the TV had kept. In kids mode nobody is asked who is watching. */
 async function tv(page:Page,store:Record<string,unknown>={},kidsOn=false){
  await serveNas(page);await page.addInitScript(values=>{if(sessionStorage.getItem('kids-seeded'))return;sessionStorage.setItem('kids-seeded','1');for(const [key,value] of Object.entries(values))localStorage.setItem(key,JSON.stringify(value));},{'bilisofa.nas.server.v1':NAS,...store});
- const api=readFileSync('tests/w04-media-ui/vod-api-fixture.js','utf8').replace('__PGC__','1').replace('__FALLBACK__','off').replace("_vod_import_cookies(){throw Error('guest fixture must remain anonymous');}","_vod_import_cookies(){return 1;}").replace('code:-101,data:{isLogin:false','code:0,data:{isLogin:true,mid:101');
- const f=await setup(page,false);f.mode('folders');await page.route('**/pgc-read/probe.js',r=>r.fulfill({contentType:'text/javascript',body:api}));
+ const f=await setup(page,false);f.mode('folders');await page.route('**/pgc-read/probe.js',r=>r.fulfill({contentType:'text/javascript',body:VOD}));
  if(kidsOn)await expect(page.locator('.kids')).toBeVisible();else{await id(page,'launch-account-bili_101').click();await expect(page.locator('.tv-launch')).toHaveCount(0);}
  await homeDecoder(page);return f;
 }
@@ -77,6 +77,41 @@ test('ADR-129 a video pressed while its folder is still being read plays, no fal
  // Two parts, then every video of the folder that was not on the screen yet.
  await leavePlayer(page);await expect(page.locator('.kids>.status.sorry')).toHaveCount(0);await expect(kids(page)).toHaveCount(6);await expect(id(page,'kid-0')).toBeFocused();
  await page.reload();await homeDecoder(page);await id(page,'kids-0').click();await id(page,'kid-2').click();await playing(page);await end(page);await expect.poll(async()=>(await snapshot(page)).opened).toBe(2);await playing(page);await end(page);await expect.poll(async()=>(await snapshot(page)).opened,{timeout:15000}).toBe(3);await playing(page);await expect.poll(()=>kept(page,'bilisofa.kids-clips.v1')).toContain('页2');
+});
+/** Three videos on every page; reading the second twenty of them takes `ms`, so the folder is still half read when a video is pressed. */
+const longFolder=(page:Page,ms:number)=>page.route('**/library/probe.js',r=>r.fulfill({contentType:'text/javascript',body:readFileSync('tests/favorites-ui/native-fixture.js','utf8').replace('__VARIANT__','normal').replace("'AUTH:response:'+op);},0)",`'AUTH:response:'+op);},op===4&&input.endsWith('|2')?${ms}:0)`).replace('Number(uid)*100+i).padStart','Number(uid)*100+i+(p-1)*4).padStart')}));
+test('ADR-129 one video after the other plays while its folder is only half read: the page never reads into a playing video',async({page})=>{
+ await tv(page,kidsMode(),true);await longFolder(page,60000);await page.reload();await homeDecoder(page);await id(page,'kids-0').click();await id(page,'kid-0').click();
+ // Two parts each; the third video follows at once, from what was read for the second.
+ for(let turn=1;turn<=5;turn++){await expect.poll(async()=>await page.locator('.tv-player-status').textContent()==='播放未完成，按播放键重试'?'failed':(await snapshot(page)).opened,{timeout:15000}).toBe(turn);await playing(page);if(turn<5)await end(page);}
+});
+/** Bilibili answers for these videos with another video's details, until they are taken out of the set. */
+async function spoiled(page:Page){const bad=new Set<string>();await page.route('**/pgc-read/probe.js',async r=>{await r.fulfill({contentType:'text/javascript',body:VOD.replace('data:{bvid,cid:111,',`data:{bvid:${JSON.stringify([...bad])}.includes(bvid)?'BV0000000009':bvid,cid:111,`)});});return bad;}
+const LOST='播放未完成，按播放键重试',told=(page:Page)=>page.locator('.tv-player-status');
+test('ADR-129 a video that will not open can be tried again with play, or skipped both ways, without leaving the player',async({page})=>{
+ await tv(page,kidsMode(),true);const bad=await spoiled(page);bad.add('BV0000010102');await page.reload();await homeDecoder(page);await id(page,'kids-0').click();await id(page,'kid-1').click();
+ // The play button has the focus and is the way to try again.
+ await expect(told(page)).toHaveText(LOST);await expect(id(page,'vod-toggle')).toBeFocused();for(const key of ['vod-previous','vod-toggle','vod-next'])await expect(id(page,key)).toBeEnabled();
+ await press(page,'Enter');await expect(told(page)).not.toHaveText(LOST);await expect(told(page)).toHaveText(LOST);await expect(id(page,'vod-toggle')).toBeFocused();
+ await press(page,'ArrowRight','Enter');await playing(page);await expect.poll(()=>kept(page,'bilisofa.kids-clips.v1')).toMatch(/^\[\{"bvid":"BV0000010103"/);
+ // Back over the lost one to the first of the folder, which has nothing before it.
+ await id(page,'vod-previous').click();await expect(told(page)).toHaveText(LOST);await id(page,'vod-previous').click();await playing(page);await expect.poll(()=>kept(page,'bilisofa.kids-clips.v1')).toMatch(/^\[\{"bvid":"BV0000010100"/);await expect(id(page,'vod-previous')).toBeDisabled();
+ await id(page,'vod-next').click();await playing(page);await expect(page.locator('.tv-player')).toContainText('· P2');await id(page,'vod-next').click();await expect(told(page)).toHaveText(LOST);await expect(id(page,'vod-toggle')).toBeFocused();
+ bad.clear();await press(page,'Enter');await playing(page);await expect(page.locator('.vod-panel>.sorry')).toHaveCount(0);await leavePlayer(page);await expect(id(page,'kid-1')).toBeFocused();
+});
+test('ADR-129 a video that breaks off for good half way goes on from there with play',async({page})=>{
+ await tv(page,kidsMode(),true);await id(page,'kids-0').click();await id(page,'kid-0').click();await playing(page);await tick(page,5000);await page.waitForTimeout(400);
+ // The line, the quality and two reconnections come first, as ever.
+ await page.evaluate(()=>{const f=(globalThis as unknown as {mediaFixture:{fail():void}}).mediaFixture;(globalThis as unknown as {breaking:unknown}).breaking=setInterval(()=>f.fail(),300);});await expect(told(page)).toHaveText('网络连接中断，按播放键重试',{timeout:20000});await page.evaluate(()=>clearInterval((globalThis as unknown as {breaking:number}).breaking));
+ await expect(id(page,'vod-toggle')).toBeFocused();await press(page,'Enter');await playing(page);await expect.poll(async()=>(await snapshot(page)).time).toBeGreaterThan(0);
+});
+test('ADR-129 the sofa pressed before the folder showed anything: its cards are there after the video',async({page})=>{
+ await tv(page,kidsMode(),true);await longFolder(page,0);await page.reload();await homeDecoder(page);await expect(id(page,'kids-0')).toBeVisible();
+ await page.evaluate(()=>{for(const key of ['kids-0','kids-pick'])document.querySelector<HTMLElement>(`[data-focus-id=${key}]`)!.click();});await playing(page);await leavePlayer(page);await expect(kids(page)).toHaveCount(6);await expect(id(page,'kids-again')).toHaveCount(0);
+});
+test('ADR-129 a card pressed while the next video is still being looked for wins; only that one opens',async({page})=>{
+ await tv(page,kidsMode(),true);await longFolder(page,1500);await page.reload();await homeDecoder(page);await id(page,'kids-0').click();await id(page,'kid-3').click();await playing(page);await id(page,'vod-next').click();await expect.poll(async()=>(await snapshot(page)).opened).toBe(2);await playing(page);await id(page,'vod-next').click();
+ await expect(page.locator('.tv-player')).toHaveCount(0);await id(page,'kid-0').click();await playing(page);await page.waitForTimeout(2500);await playing(page);expect((await snapshot(page)).opened).toBe(3);await expect(page.locator('.tv-player')).toHaveCount(1);await expect(page.locator('.kids>.status.sorry')).toHaveCount(0);
 });
 /** The first video of the folder has two parts, as the player's own data says. */
 const series=(page:Page)=>page.route('**/library/probe.js',r=>r.fulfill({contentType:'text/javascript',body:readFileSync('tests/favorites-ui/native-fixture.js','utf8').replace('__VARIANT__','normal').replace('pages:[{id:900,page:1,duration:20}]','pages:Array.from({length:i?1:2},(_,n)=>({id:900+n,page:n+1,duration:20}))')}));

@@ -60,7 +60,8 @@ export class ProductLibraryRead {
     owner.signal.addEventListener('abort', abort, { once: true });
     owner.add('product-library-read', async () => { owner.signal.removeEventListener('abort', abort); await this.cancel(); });
   }
-  async cancel(): Promise<void> { this.controller?.abort(); await this.native; if (!this.confirmed)
+  /** Also ends a read that still waits for its turn: it would take the account's lane from whatever is opened next. */
+  async cancel(): Promise<void> { this.generation++; this.controller?.abort(); await this.native; if (!this.confirmed)
     throw new DomainError('unknown'); }
   private async load<T>(run: (runtime: AccountRuntime, scope: Scope, signal: AbortSignal) => Promise<T>, parse: (value: unknown) => T, controller: AbortController): Promise<T> {
     return this.workspace.read(async (runtime, scope, signal) => {
@@ -82,8 +83,8 @@ export class ProductLibraryRead {
     }, parse);
   }
   async read(source: PrivateLibrarySource, page: number, fresh = false): Promise<LibraryPage> {
-    const generation = ++this.generation;
-    await this.cancel();
+    const stopped = this.cancel(), generation = this.generation;
+    await stopped;
     if (this.owner.signal.aborted || generation !== this.generation)
       throw new DomainError('cancelled');
     const controller = new AbortController();
